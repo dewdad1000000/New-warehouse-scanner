@@ -1,5 +1,5 @@
 {
-  "version": 4,
-  "released": "2026-11-26",
-  "notes": "Redesigned to three buttons (Scan Location, Sold, Move Stock) with no separate Add Stock button, a persistent status panel under the buttons, full-text live activity, and Sold/Move that find a product's current location automatically."
+  "version": 5,
+  "released": "2026-11-28",
+  "notes": "Smart scanning: after Scan Location, scanning a product adds it if it's new, moves all of it here if it's on another shelf (History still records the move), or just confirms it if it's already here. The Move Stock button is gone."
 }

@@ -487,7 +487,7 @@
        (openLocationPicker) since the same markup serves both modes. -->
   <div id="moveLocationOverlay" class="overlay" hidden>
     <div class="overlay-card">
-      <p class="eyebrow" id="locPickerEyebrow">Move Stock</p>
+      <p class="eyebrow" id="locPickerEyebrow">Sold</p>
       <h1>Which location?</h1>
       <p class="muted small">Code <span id="moveLocProductCode" style="font-family:var(--font-mono);color:var(--text);font-weight:600;"></span> is currently recorded in more than one spot — <span id="locPickerDesc">tap the one you're moving it from</span>.</p>
       <div id="moveLocationList" class="move-location-list"></div>
@@ -526,20 +526,16 @@
       </button>
     </section>
 
-    <!-- Add Stock has no button of its own (2026-11-26) — scanning a
-         location above already drops straight into scanning products to
-         add there; see the 'location' branch of handleDecode. These two
-         are for the other two things you'd do once a location is set:
-         selling inventory out of wherever it's currently recorded, or
-         moving it to the location just scanned above. -->
-    <section class="scan-actions">
+    <!-- v5 (2026-11-28): no Add Stock or Move Stock buttons. Scanning a
+         location drops straight into "smart" product scanning: a product
+         that isn't recorded anywhere yet gets added here, a product that's
+         recorded on another shelf gets moved here (all of it), and a
+         product that's already here is just confirmed. See
+         beginSmartScan. Sold is the only other action. -->
+    <section class="scan-actions single">
       <button id="scanSoldBtn" class="action-btn outline" type="button" disabled>
         <span class="action-icon">$</span>
         <span>Sold</span>
-      </button>
-      <button id="scanMoveBtn" class="action-btn outline" type="button" disabled>
-        <span class="action-icon">⇄</span>
-        <span>Move Stock</span>
       </button>
     </section>
 
@@ -603,7 +599,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 4;
+  var APP_VERSION = 5;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -614,7 +610,7 @@
   var sessionRemoved = 0;
   var config = { webAppUrl: DEFAULT_WEB_APP_URL, scannerNames: [] };
   var feedPollTimer = null;
-  var currentMode = null; // 'location' | 'add' | 'move' | 'sold'
+  var currentMode = null; // 'location' | 'add' | 'sold'  ('add' = v5 smart add-or-move)
   var codeReader = null;
   var scanControls = null;
   // Some phones with 3+ rear lenses (several Samsung Galaxy models among
@@ -636,7 +632,8 @@
   // resolvedLocation/resolvedQty carry that lookup result through to the
   // qtyConfirmBtn handler for 'sold'; they're unused for 'add'.
   var pendingScan = null;
-  // Move Stock no longer has a pendingMove spanning multiple scans
+  // (v5: the Move Stock button is gone — moving now happens automatically
+  // in 'add' mode, see beginSmartScan.) Move Stock no longer had a pendingMove spanning multiple scans
   // (2026-11-26) — the destination is simply whatever's already active
   // (set only by the Scan Location button), so a product scan in 'move'
   // mode now resolves its origin and submits the move in one go, with
@@ -657,7 +654,7 @@
    'settingsOverlay','settingsBtn','closeSettingsBtn','webAppUrlInput','connectionStatus','saveUrlBtn',
    'rosterChips','rosterForm','rosterInput',
    'whoBtn','locationBanner','locationLabel','locationCode',
-   'scanLocationBtn','scanSoldBtn','scanMoveBtn','sessionCount',
+   'scanLocationBtn','scanSoldBtn','sessionCount',
    'scanStatus','scanStatusText',
    'feedList','feedEmpty','feedMeta',
    'viewfinder','video','scanCaption','cancelScanBtn','scanFlash','switchCameraBtn',
@@ -737,13 +734,11 @@
       el.locationLabel.textContent = 'Scanning into';
       el.locationCode.textContent = activeLocation;
       el.scanSoldBtn.disabled = false;
-      el.scanMoveBtn.disabled = false;
     } else {
       el.locationBanner.classList.add('is-empty');
       el.locationLabel.textContent = 'No location set';
       el.locationCode.textContent = 'Scan a location QR to begin';
       el.scanSoldBtn.disabled = true;
-      el.scanMoveBtn.disabled = true;
     }
     renderSessionCount();
   }
@@ -1601,10 +1596,7 @@
   }
 
   function renderViewfinderHeader(){
-    if (currentMode === 'move') {
-      el.vfLocationLabel.textContent = 'Moving to';
-      el.vfLocationName.textContent = activeLocation || '—';
-    } else if (currentMode === 'sold') {
+    if (currentMode === 'sold') {
       // Sold doesn't show activeLocation up here (2026-11-26) — it isn't
       // necessarily where the product's coming from, since Sold finds that
       // itself via lookup. See beginSoldLookup.
@@ -1679,8 +1671,7 @@
   function scanCaptionFor(mode){
     switch (mode) {
       case 'location': return 'Point at the location QR code';
-      case 'add': return 'Adding stock at ' + activeLocation + ' — point at a product QR code.';
-      case 'move': return 'Moving stock to ' + activeLocation + ' — point at a product QR code.';
+      case 'add': return 'Scanning into ' + activeLocation + ' — new items get added, items from other shelves get moved here.';
       case 'sold': return 'Marking stock sold — point at a product QR code.';
       default: return '';
     }
@@ -1884,7 +1875,7 @@
       flashOk();
       playBeep();
       renderLocation();
-      setScanStatus('Location set to ' + activeLocation + '. Scanning products now adds them here.', 'ok');
+      setScanStatus('Location set to ' + activeLocation + '. Scan products — new ones get added here, ones from other shelves get moved here.', 'ok');
       // Scan Location is the only thing that ever changes the active
       // location (2026-11-26, per Steve) — there's no separate Add Stock
       // button any more, so capturing the location rolls straight into
@@ -1902,23 +1893,9 @@
       }
       vibrate(40);
       flashOk();
-      // Pause here and ask how many units — doesn't record anything or
-      // validate the code against the Products registry until the quantity
-      // is confirmed (see the qtyConfirmBtn handler above).
-      openQuantityPrompt('add', text);
-    } else if (currentMode === 'move') {
-      if (!activeLocation) return;
-      if (isLocationCode(text)) {
-        vibrate([40, 70, 40]);
-        flashBad();
-        playErrorBeep();
-        setScanStatus('That was a location code — to change the destination, cancel and tap Scan Location.', 'error');
-        restartScan('move', '⚠ That was a location code — to change the destination, cancel and tap Scan Location.');
-        return;
-      }
-      vibrate(40);
-      flashOk();
-      beginMoveLookup(text);
+      // v5: look the product up first, then add / move / confirm — see
+      // beginSmartScan below.
+      beginSmartScan(text);
     } else if (currentMode === 'sold') {
       if (isLocationCode(text)) {
         vibrate([40, 70, 40]);
@@ -1941,7 +1918,7 @@
   var lastPickerMode = null;
   function openLocationPicker(mode, productCode, locations, onPick){
     lastPickerMode = mode;
-    el.locPickerEyebrow.textContent = mode === 'sold' ? 'Sold' : 'Move Stock';
+    el.locPickerEyebrow.textContent = 'Sold';
     el.locPickerDesc.textContent = mode === 'sold' ? 'tap the one you\'re selling from' : 'tap the one you\'re moving it from';
     el.moveLocProductCode.textContent = productCode;
     el.moveLocationList.innerHTML = '';
@@ -1966,77 +1943,109 @@
 
   el.moveLocationCancelBtn.addEventListener('click', function(){
     closeLocationPicker();
-    startScan(lastPickerMode || 'move');
+    startScan(lastPickerMode || 'sold');
   });
 
-  // ---------- Move Stock (2026-11-26 redesign) ----------
-  // Move Stock no longer asks for a destination of its own, and no longer
-  // asks how many to move — per Steve, units of the same SKU always move
-  // together, and the destination is simply whatever's already active
-  // (set only by the Scan Location button). So scanning a product in 'move'
-  // mode now does the whole thing in one step: look up where it currently
-  // is, then move all of it there, with nothing left pending in between.
-  function beginMoveLookup(productCode){
+  // ---------- Smart scan: add or move (v5, 2026-11-28) ----------
+  // Per Steve: once a location is scanned, he wants to scan ANY product into
+  // it without pressing anything else, whether it's brand new or coming
+  // from another shelf, and History still has to show where it's been.
+  // So every product scan in 'add' mode looks the product up first
+  // (?action=productLocations, unchanged since v3) and then:
+  //   - recorded nowhere            → ask how many, then a plain Add here.
+  //   - recorded ONLY here already  → just confirm it; nothing is written
+  //     (Steve chose "never add" here, so a recount can't create phantom
+  //     stock).
+  //   - recorded on any other shelf → move ALL of it here, no questions
+  //     (a SKU's units always move together, per Steve). If it's on more
+  //     than one other shelf, every one of them gets moved here, which
+  //     regroups a split SKU onto this shelf — Steve, 2026-11-28: from
+  //     now on a SKU's units stay together, and anything that has to live
+  //     somewhere else gets its own new SKU. Each move uses the existing
+  //     moveStock op, so History gets its usual Move Out + Move In pair.
+  function beginSmartScan(productCode){
     pauseScan();
     el.scanCaption.textContent = 'Looking up ' + productCode + '…';
+    var here = activeLocation;
     fetchProductLocations(productCode).then(function(resp){
       if (!resp || !resp.ok) {
         flashBad();
         vibrate([40, 70, 40]);
         playErrorBeep();
         setScanStatus((resp && resp.message) || 'Could not look up that product — check your connection and try again.', 'error');
-        restartScan('move', scanCaptionFor('move'));
+        restartScan('add', scanCaptionFor('add'));
         return;
       }
       var locations = Array.isArray(resp.locations) ? resp.locations : [];
-      if (locations.length > 1) {
-        locations.sort(function(a, b){ return b.quantity - a.quantity; });
-        openLocationPicker('move', productCode, locations, function(loc){
-          submitMoveTo(productCode, loc.location, loc.quantity);
-        });
-      } else if (locations.length === 1) {
-        submitMoveTo(productCode, locations[0].location, locations[0].quantity);
+      var others = locations.filter(function(l){ return l.location !== here; });
+      var hereRow = locations.filter(function(l){ return l.location === here; })[0];
+      if (!locations.length) {
+        // Not recorded anywhere yet — brand-new stock. The quantity prompt
+        // and the Products-registry check work exactly as before.
+        openQuantityPrompt('add', productCode);
+      } else if (!others.length) {
+        playBeep();
+        setScanStatus('✓ ' + productCode + ' is already at ' + here + ' (' + hereRow.quantity + ' on hand) — nothing changed.', 'ok');
+        restartScan('add', scanCaptionFor('add'));
       } else {
-        flashBad();
-        vibrate([40, 70, 40]);
-        playErrorBeep();
-        setScanStatus(productCode + ' isn\'t currently recorded anywhere — nothing to move. Scan it in with Scan Location instead.', 'error');
-        restartScan('move', scanCaptionFor('move'));
+        others.sort(function(a, b){ return b.quantity - a.quantity; });
+        moveAllHere(productCode, others, here);
       }
     });
   }
 
-  function submitMoveTo(productCode, fromLocation, quantity){
-    el.scanCaption.textContent = 'Saving…';
-    submitMoveStock(productCode, fromLocation, activeLocation, quantity).then(function(resp){
-      if (resp && resp.ok) {
+  // Moves every listed {location, quantity} row to `here`, one moveStock
+  // request at a time (each one is atomic on the server; running them one
+  // after another avoids two requests racing for the same rows).
+  function moveAllHere(productCode, sources, here){
+    el.scanCaption.textContent = 'Moving ' + productCode + ' here…';
+    var done = [];
+    var label = productCode;
+    var finalQty = null;
+    var failMsg = '';
+    var i = 0;
+    function next(){
+      if (i >= sources.length) return Promise.resolve();
+      var src = sources[i++];
+      return submitMoveStock(productCode, src.location, here, src.quantity).then(function(r){
+        if (r && r.ok) {
+          var moved = (typeof r.movedQuantity === 'number') ? r.movedQuantity : src.quantity;
+          if (r.productName) label = r.productName;
+          if (typeof r.newDestQuantity === 'number') finalQty = r.newDestQuantity;
+          done.push({ from: src.location, qty: moved });
+          var now = Date.now();
+          recordLocalEvent({
+            productCode: productCode, productName: r.productName || '',
+            action: 'move out', quantity: moved, location: src.location,
+            scannedBy: scannerName || 'Unknown', timestamp: now
+          });
+          recordLocalEvent({
+            productCode: productCode, productName: r.productName || '',
+            action: 'move in', quantity: moved, location: here,
+            scannedBy: scannerName || 'Unknown', timestamp: now + 1
+          });
+          return next();
+        }
+        failMsg = (r && r.message) || 'Could not save that move — try scanning it again.';
+      });
+    }
+    next().then(function(){
+      if (done.length) {
         flashOk();
         vibrate(60);
         playBeep();
-        var label = resp.productName || productCode;
-        var moved = (typeof resp.movedQuantity === 'number') ? resp.movedQuantity : quantity;
-        var now = Date.now();
-        // Two feed entries, same as the two History rows Code.gs writes —
-        // one for the location it left, one for the location it landed in.
-        recordLocalEvent({
-          productCode: productCode, productName: resp.productName || '',
-          action: 'move out', quantity: moved, location: fromLocation,
-          scannedBy: scannerName || 'Unknown', timestamp: now
-        });
-        recordLocalEvent({
-          productCode: productCode, productName: resp.productName || '',
-          action: 'move in', quantity: moved, location: activeLocation,
-          scannedBy: scannerName || 'Unknown', timestamp: now + 1
-        });
-        setScanStatus('Moved ' + moved + ' ' + label + ' from ' + fromLocation + ' to ' + activeLocation + '.', 'ok');
-        restartScan('move', scanCaptionFor('move'));
+        var fromText = done.map(function(d){ return d.from + ' (' + d.qty + ')'; }).join(', ');
+        var msg = 'Moved ' + label + ' to ' + here + ' from ' + fromText +
+          (finalQty !== null ? ' — now ' + finalQty + ' here.' : '.');
+        if (failMsg) msg += ' ⚠ Not everything moved: ' + failMsg;
+        setScanStatus(msg, failMsg ? 'error' : 'ok');
       } else {
         flashBad();
         vibrate([40, 70, 40]);
         playErrorBeep();
-        setScanStatus((resp && resp.message) || 'Could not save that move — try again.', 'error');
-        restartScan('move', scanCaptionFor('move'));
+        setScanStatus(failMsg || 'Could not save that move — try again.', 'error');
       }
+      restartScan('add', scanCaptionFor('add'));
     });
   }
 
@@ -2078,7 +2087,6 @@
 
   el.scanLocationBtn.addEventListener('click', function(){ ensureAudio(); startScan('location'); });
   el.scanSoldBtn.addEventListener('click', function(){ ensureAudio(); if (!el.scanSoldBtn.disabled) startScan('sold'); });
-  el.scanMoveBtn.addEventListener('click', function(){ ensureAudio(); if (!el.scanMoveBtn.disabled) startScan('move'); });
   el.cancelScanBtn.addEventListener('click', stopScan);
   el.switchCameraBtn.addEventListener('click', function(){
     if (!availableCameras.length) return;
