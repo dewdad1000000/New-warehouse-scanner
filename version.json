@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 8,
   "released": "2026-11-28",
-  "notes": "New Keep Scanning button resumes scanning into the shelf you already set, without rescanning its label. After registering a new product, you can place it straight into that shelf or choose a different one."
+  "notes": "Shipping labels: after a Sold scan, Optimus offers a 4x6 shipping label with From, To, the SKU number and its QR code, and Thank You, sent to the Nelko printer through Labelife. Our From information is saved for every phone, and each label is logged to a new Shipments tab."
 }

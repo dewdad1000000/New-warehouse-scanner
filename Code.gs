@@ -165,6 +165,20 @@ const PRODUCTS_HEADERS = ['Product Code', 'Name', 'Restock Level', 'Date Added',
 const CURRENT_HEADERS = ['Product Code', 'Product Name', 'Location', 'Quantity', 'Last Updated By', 'Last Updated At'];
 const HISTORY_HEADERS = ['Timestamp', 'Product Code', 'Product Name', 'Action', 'Quantity', 'Location', 'New Total At Location', 'Scanned By'];
 
+// SHIPPING LABELS (v7, 2026-11-28)
+// "Sender Info" holds ONE row (row 2): the business's return address that
+// every phone prints as the label's From block, editable from the app.
+// "Shipments" is an append-only log, one row per label printed after a sale
+// (or from Settings), recording who it went to. Both tabs are brand new —
+// nothing about Products / Current Locations / History changes. Zip and
+// Phone columns are forced to Plain Text so a zip like 02134 keeps its
+// leading zero.
+const SENDER_SHEET_NAME = 'Sender Info';
+const SHIPMENTS_SHEET_NAME = 'Shipments';
+const SENDER_HEADERS = ['Name', 'Address', 'City', 'State', 'Zip', 'Phone'];
+const SHIPMENTS_HEADERS = ['Timestamp', 'Product Code', 'Product Name', 'Quantity', 'Sold From', 'Recipient Name', 'Address', 'City', 'State', 'Zip', 'Phone', 'Label Size', 'Printed By'];
+const ADDRESS_FIELDS = ['name', 'address', 'city', 'state', 'zip', 'phone'];
+
 // New product codes are auto-generated as this letter followed by a
 // zero-padded number — e.g. "P0001", "P0042" — short and simple to retype
 // by hand into a label maker, and visually distinct from location codes
@@ -198,6 +212,10 @@ function setupSheet() {
 
   formatHeader_(products, PRODUCTS_HEADERS.length);
   formatHeader_(current, CURRENT_HEADERS.length);
+
+  // v7 shipping-label tabs — created here too so they're tidy, but the app
+  // also creates them on first use, so this step is optional for them.
+  ensureShippingTabs_(ss);
   formatHeader_(history, HISTORY_HEADERS.length);
 
   // Force the Product Code columns to Plain Text so leading zeros never get
@@ -354,6 +372,9 @@ function doGet(e) {
   }
   if (action === 'productLocations') {
     return jsonOutput_({ ok: true, locations: getProductLocations_(e) });
+  }
+  if (action === 'senderInfo') {
+    return jsonOutput_({ ok: true, sender: getSenderInfo_() });
   }
   return ContentService
     .createTextOutput('Warehouse Scanner backend is running.')
@@ -523,6 +544,12 @@ function doPost(e) {
     }
     if (op === 'moveStock') {
       return handleMoveStock_(body);
+    }
+    if (op === 'saveSender') {
+      return handleSaveSender_(body);
+    }
+    if (op === 'logShipment') {
+      return handleLogShipment_(body);
     }
     return handleScanEvent_(body);
   } catch (err) {
@@ -775,6 +802,78 @@ function handleMoveStock_(body) {
     newOriginQuantity: newOriginQuantity,
     newDestQuantity: newDestQuantity
   });
+}
+
+/**
+ * Creates (if missing) and formats the two shipping-label tabs. Safe to call
+ * any number of times. Only formats the header on first creation, or when
+ * called from setupSheet.
+ */
+function ensureShippingTabs_(ss) {
+  const isNewSender = !ss.getSheetByName(SENDER_SHEET_NAME);
+  const isNewShip = !ss.getSheetByName(SHIPMENTS_SHEET_NAME);
+  const sender = getOrCreateSheet_(ss, SENDER_SHEET_NAME, SENDER_HEADERS);
+  const ship = getOrCreateSheet_(ss, SHIPMENTS_SHEET_NAME, SHIPMENTS_HEADERS);
+  formatHeader_(sender, SENDER_HEADERS.length);
+  formatHeader_(ship, SHIPMENTS_HEADERS.length);
+  if (isNewSender) {
+    sender.getRange(2, 5, 1, 2).setNumberFormat('@'); // Zip, Phone as text
+    sender.setColumnWidths(1, SENDER_HEADERS.length, 150);
+  }
+  if (isNewShip) {
+    ship.getRange(2, 2, TEXT_FORMAT_ROW_BUFFER, 1).setNumberFormat('@');   // Product Code
+    ship.getRange(2, 10, TEXT_FORMAT_ROW_BUFFER, 2).setNumberFormat('@');  // Zip, Phone
+    ship.setColumnWidths(1, SHIPMENTS_HEADERS.length, 130);
+  }
+  return { sender: sender, shipments: ship };
+}
+
+function cleanAddress_(obj) {
+  const out = {};
+  ADDRESS_FIELDS.forEach(function(k){ out[k] = String((obj && obj[k]) || '').trim(); });
+  return out;
+}
+
+/** Returns the saved From address as {name,address,city,state,zip,phone}. */
+function getSenderInfo_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sender = ss.getSheetByName(SENDER_SHEET_NAME);
+  if (!sender || sender.getLastRow() < 2) return cleanAddress_({});
+  const r = sender.getRange(2, 1, 1, SENDER_HEADERS.length).getDisplayValues()[0];
+  return { name: r[0], address: r[1], city: r[2], state: r[3], zip: r[4], phone: r[5] };
+}
+
+/** Receives { op:'saveSender', sender:{...} } and overwrites row 2 of Sender Info. */
+function handleSaveSender_(body) {
+  const a = cleanAddress_(body.sender);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const tabs = ensureShippingTabs_(ss);
+  tabs.sender.getRange(2, 5, 1, 2).setNumberFormat('@');
+  tabs.sender.getRange(2, 1, 1, 6).setValues([[a.name, a.address, a.city, a.state, a.zip, a.phone]]);
+  return jsonOutput_({ ok: true, sender: a });
+}
+
+/**
+ * Receives { op:'logShipment', productCode, productName, quantity,
+ * soldFrom, recipient:{...}, labelSize, printedBy, timestamp } and appends
+ * one row to Shipments. Never touches inventory — the sale itself was
+ * already recorded by the normal Sold (scanEvent remove) request.
+ */
+function handleLogShipment_(body) {
+  const r = cleanAddress_(body.recipient);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const tabs = ensureShippingTabs_(ss);
+  const row = tabs.shipments.getLastRow() + 1;
+  tabs.shipments.getRange(row, 2).setNumberFormat('@');
+  tabs.shipments.getRange(row, 10, 1, 2).setNumberFormat('@');
+  tabs.shipments.getRange(row, 1, 1, SHIPMENTS_HEADERS.length).setValues([[
+    body.timestamp ? new Date(body.timestamp) : new Date(),
+    String(body.productCode || ''), String(body.productName || ''),
+    body.quantity ? Number(body.quantity) : '', String(body.soldFrom || ''),
+    r.name, r.address, r.city, r.state, r.zip, r.phone,
+    String(body.labelSize || ''), String(body.printedBy || '')
+  ]]);
+  return jsonOutput_({ ok: true });
 }
 
 function jsonOutput_(obj) {
