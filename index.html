@@ -453,6 +453,7 @@
              afterward) — this is the one place that starts that scan, so a
              brand-new code never sits registered-but-unplaced. -->
         <button id="productPlaceBtn" class="primary-btn full" type="button">📍 Scan It Into a Location</button>
+        <button id="productOtherLocBtn" class="secondary-btn full" type="button" hidden>📍 Use a Different Location</button>
         <button id="printProductLabelBtn" class="secondary-btn full" type="button">🖶 Print Label</button>
         <button id="productAddAnotherBtn" class="secondary-btn full" type="button">Add Another</button>
         <button id="productDoneBtn" class="secondary-btn full" type="button">Done — I'll place it later</button>
@@ -517,6 +518,15 @@
         <p class="eyebrow" id="locationLabel">No location set</p>
         <p class="location-code" id="locationCode">Scan a location QR to begin</p>
       </div>
+    </section>
+
+    <!-- v6 (2026-11-28): resume scanning into the shelf that's already set,
+         without rescanning its label. Hidden until a location is set. -->
+    <section class="scan-actions single" id="keepScanningWrap" hidden>
+      <button id="keepScanningBtn" class="action-btn primary" type="button">
+        <span class="action-icon">▶</span>
+        <span id="keepScanningLabel">Keep Scanning</span>
+      </button>
     </section>
 
     <section class="scan-actions single">
@@ -599,7 +609,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 5;
+  var APP_VERSION = 6;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -654,7 +664,7 @@
    'settingsOverlay','settingsBtn','closeSettingsBtn','webAppUrlInput','connectionStatus','saveUrlBtn',
    'rosterChips','rosterForm','rosterInput',
    'whoBtn','locationBanner','locationLabel','locationCode',
-   'scanLocationBtn','scanSoldBtn','sessionCount',
+   'scanLocationBtn','scanSoldBtn','sessionCount','keepScanningWrap','keepScanningBtn','keepScanningLabel','productOtherLocBtn',
    'scanStatus','scanStatusText',
    'feedList','feedEmpty','feedMeta',
    'viewfinder','video','scanCaption','cancelScanBtn','scanFlash','switchCameraBtn',
@@ -734,11 +744,14 @@
       el.locationLabel.textContent = 'Scanning into';
       el.locationCode.textContent = activeLocation;
       el.scanSoldBtn.disabled = false;
+      el.keepScanningWrap.hidden = false;
+      el.keepScanningLabel.textContent = 'Keep Scanning into ' + activeLocation;
     } else {
       el.locationBanner.classList.add('is-empty');
       el.locationLabel.textContent = 'No location set';
       el.locationCode.textContent = 'Scan a location QR to begin';
       el.scanSoldBtn.disabled = true;
+      el.keepScanningWrap.hidden = true;
     }
     renderSessionCount();
   }
@@ -986,6 +999,10 @@
           el.productResultQr.src = qrImageUrl(resp.productCode);
           el.productFormView.hidden = true;
           el.productResultView.hidden = false;
+          // v6: if a shelf is already set, offer to stage the new product
+          // right there (scan its new label to place it) — or pick another.
+          el.productPlaceBtn.textContent = activeLocation ? ('📍 Scan It Into ' + activeLocation) : '📍 Scan It Into a Location';
+          el.productOtherLocBtn.hidden = !activeLocation;
           loadRecentProducts();
           toast('Registered ' + resp.productCode);
         } else {
@@ -1003,6 +1020,18 @@
   el.productDoneBtn.addEventListener('click', function(){ el.productOverlay.hidden = true; });
   el.productPlaceBtn.addEventListener('click', function(){
     el.productOverlay.hidden = true;
+    el.settingsOverlay.hidden = true;
+    ensureAudio();
+    if (activeLocation) {
+      setScanStatus('Scanning into ' + activeLocation + ' — scan the new product\'s label to place it.');
+      startScan('add');
+    } else {
+      startScan('location');
+    }
+  });
+  el.productOtherLocBtn.addEventListener('click', function(){
+    el.productOverlay.hidden = true;
+    el.settingsOverlay.hidden = true;
     ensureAudio();
     startScan('location');
   });
@@ -2087,6 +2116,12 @@
 
   el.scanLocationBtn.addEventListener('click', function(){ ensureAudio(); startScan('location'); });
   el.scanSoldBtn.addEventListener('click', function(){ ensureAudio(); if (!el.scanSoldBtn.disabled) startScan('sold'); });
+  el.keepScanningBtn.addEventListener('click', function(){
+    if (!activeLocation) return;
+    ensureAudio();
+    setScanStatus('Scanning into ' + activeLocation + '. Tap Scan Location to change it.');
+    startScan('add');
+  });
   el.cancelScanBtn.addEventListener('click', stopScan);
   el.switchCameraBtn.addEventListener('click', function(){
     if (!availableCameras.length) return;

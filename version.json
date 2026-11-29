@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "released": "2026-11-28",
-  "notes": "Smart scanning: after Scan Location, scanning a product adds it if it's new, moves all of it here if it's on another shelf (History still records the move), or just confirms it if it's already here. The Move Stock button is gone."
+  "notes": "New Keep Scanning button resumes scanning into the shelf you already set, without rescanning its label. After registering a new product, you can place it straight into that shelf or choose a different one."
 }
