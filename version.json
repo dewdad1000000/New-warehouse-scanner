@@ -1,5 +1,5 @@
 {
-  "version": 4,
-  "released": "2026-11-26",
-  "notes": "Redesigned to three buttons (Scan Location, Sold, Move Stock) with no separate Add Stock button, a persistent status panel under the buttons, full-text live activity, and Sold/Move that find a product's current location automatically."
+  "version": 9,
+  "released": "2026-12-04",
+  "notes": "Speed: scans save to the Google Sheet faster. Moving an item now takes one trip to Google instead of two or more, the Sheet no longer rewrites its header rows on every scan, and the live activity list refreshes less often so it doesn't slow down scans. Each save now shows how long it took."
 }
