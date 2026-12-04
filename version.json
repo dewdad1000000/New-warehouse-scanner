@@ -1,5 +1,5 @@
 {
-  "version": 10,
+  "version": 11,
   "released": "2026-12-04",
-  "notes": "History archive: once a month, History rows older than 90 days move to a separate Google Sheet called \"Optimus History Archive\" so the main Sheet never fills up. Nothing in the app changes."
+  "notes": "Google Sheet: locations now show with their L (like \"L R2W\"), the Total On Hand formulas are protected with a warning, and any broken formula is repaired automatically each month. Nothing in the app changes."
 }

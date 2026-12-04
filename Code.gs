@@ -259,6 +259,11 @@ function setupSheet() {
   // FLAGGING" at the top of this file.
   applyRestockFormatting_(products);
 
+  // v11: show locations with their "L" (display only) and protect the
+  // Total On Hand formulas with a warning.
+  applyLocationDisplay_(ss);
+  applyFormulaProtection_(products);
+
   products.setColumnWidths(1, 1, 140);
   products.setColumnWidths(2, 1, 220);
   products.setColumnWidths(3, 1, 120);
@@ -717,6 +722,7 @@ function writeCurrentRow_(current, existingRow, productCode, productName, locati
   const rowIndex = existingRow ? existingRow.rowIndex : current.getLastRow() + 1;
   current.getRange(rowIndex, 1).setNumberFormat('@');
   current.getRange(rowIndex, 4).setNumberFormat('0');
+  current.getRange(rowIndex, 3).setNumberFormat(LOCATION_DISPLAY_FORMAT);
   current.getRange(rowIndex, 1, 1, 6)
     .setValues([[productCode, productName, location, quantity, scannedBy, timestamp]]);
 }
@@ -728,6 +734,7 @@ function writeCurrentRow_(current, existingRow, productCode, productName, locati
 function appendHistoryRow_(history, timestamp, productCode, productName, action, quantity, location, newQuantity, scannedBy) {
   const newHistRow = history.getLastRow() + 1;
   history.getRange(newHistRow, 2).setNumberFormat('@');
+  history.getRange(newHistRow, 6).setNumberFormat(LOCATION_DISPLAY_FORMAT);
   history.getRange(newHistRow, 1, 1, 8).setValues([[
     timestamp, productCode, productName, action, quantity, location, newQuantity, scannedBy
   ]]);
@@ -889,6 +896,7 @@ function handleLogShipment_(body) {
   const tabs = ensureShippingTabs_(ss);
   const row = tabs.shipments.getLastRow() + 1;
   tabs.shipments.getRange(row, 2).setNumberFormat('@');
+  tabs.shipments.getRange(row, 5).setNumberFormat(LOCATION_DISPLAY_FORMAT);
   tabs.shipments.getRange(row, 10, 1, 2).setNumberFormat('@');
   tabs.shipments.getRange(row, 1, 1, SHIPMENTS_HEADERS.length).setValues([[
     body.timestamp ? new Date(body.timestamp) : new Date(),
@@ -972,6 +980,7 @@ function handleSmartScan_(body) {
   // All History rows in one write instead of one write per row.
   const startRow = history.getLastRow() + 1;
   history.getRange(startRow, 2, historyRows.length, 1).setNumberFormat('@');
+  history.getRange(startRow, 6, historyRows.length, 1).setNumberFormat(LOCATION_DISPLAY_FORMAT);
   history.getRange(startRow, 1, historyRows.length, 8).setValues(historyRows);
 
   return jsonOutput_({
@@ -997,6 +1006,20 @@ function handleSmartScan_(body) {
 // the function dropdown → Run → approve the permission prompt. To archive
 // right away (any time), pick "archiveHistoryNow" → Run.
 const ARCHIVE_KEEP_DAYS = 90;
+
+// LOCATION DISPLAY (v11, 2026-12-04): Steve wants locations to SHOW with
+// their "L" in the Sheet ("L R2W"), matching the printed labels. This is a
+// display format only — the stored value stays "R2W", exactly as the app
+// has always saved and compared it, so no existing row changes and scans
+// keep matching. Four sections (positive;negative;zero;text) so a purely
+// numeric location like "1" shows as "L 1" too.
+const LOCATION_DISPLAY_FORMAT = '"L "0;"L "-0;"L "0;"L "@';
+// FORMULA PROTECTION (v11): Products' Total On Hand column (E) gets a
+// warning-only protection — anyone editing it by hand (owner included) gets
+// an "are you sure?" pop-up. The script itself is unaffected. Plus a
+// monthly self-repair (repairTotalOnHandFormulas_) that restores any
+// missing/overwritten formula.
+const FORMULA_PROTECTION_DESC = 'Optimus: Total On Hand formulas (edit with care)';
 const ARCHIVE_SPREADSHEET_NAME = 'Optimus History Archive';
 const ARCHIVE_SHEET_NAME = 'Archived History';
 const ARCHIVE_ID_PROP = 'HISTORY_ARCHIVE_ID';
@@ -1014,11 +1037,70 @@ function installMonthlyArchive() {
 /** Run by hand any time to archive right now. */
 function archiveHistoryNow() {
   Logger.log(archiveHistory_().message);
+  Logger.log(repairTotalOnHandFormulas_().message);
 }
 
 /** What the monthly schedule calls. */
 function archiveHistoryScheduled() {
   archiveHistory_();
+  repairTotalOnHandFormulas_();
+}
+
+/** Run by hand any time: restores any missing/overwritten Total On Hand formula. */
+function repairFormulasNow() {
+  Logger.log(repairTotalOnHandFormulas_().message);
+}
+
+/**
+ * Puts the Total On Hand formula back on any Products row where it's
+ * missing or was typed over (e.g. P0021, found blank on 2026-12-04).
+ * Only touches column E cells that are wrong; everything else is left alone.
+ */
+function repairTotalOnHandFormulas_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const products = ss.getSheetByName(PRODUCTS_SHEET_NAME);
+  if (!products || products.getLastRow() < 2) return { fixed: 0, message: 'No products yet.' };
+  const lastRow = products.getLastRow();
+  const codes = products.getRange(2, 1, lastRow - 1, 1).getValues();
+  const formulas = products.getRange(2, 5, lastRow - 1, 1).getFormulas();
+  const fixedCodes = [];
+  for (let i = 0; i < formulas.length; i++) {
+    if (String(codes[i][0] || '').trim() === '') continue; // blank row
+    const row = i + 2;
+    const want = totalOnHandFormula_(row);
+    if (String(formulas[i][0]).replace(/\s/g, '') !== want.replace(/\s/g, '')) {
+      products.getRange(row, 5).setFormula(want);
+      fixedCodes.push(String(codes[i][0]));
+    }
+  }
+  return { fixed: fixedCodes.length, message: fixedCodes.length ? ('Repaired Total On Hand formula for: ' + fixedCodes.join(', ')) : 'All Total On Hand formulas are fine.' };
+}
+
+/** Display-only "L " in front of every location column (see LOCATION_DISPLAY_FORMAT). */
+function applyLocationDisplay_(ss) {
+  const targets = [[CURRENT_SHEET_NAME, 3], [HISTORY_SHEET_NAME, 6], [SHIPMENTS_SHEET_NAME, 5]];
+  targets.forEach(function(t) {
+    const sh = ss.getSheetByName(t[0]);
+    if (!sh) return;
+    const rows = Math.max(sh.getMaxRows() - 1, 1);
+    sh.getRange(2, t[1], rows, 1).setNumberFormat(LOCATION_DISPLAY_FORMAT);
+  });
+  try {
+    const id = PropertiesService.getScriptProperties().getProperty(ARCHIVE_ID_PROP);
+    if (id) {
+      const a = SpreadsheetApp.openById(id).getSheetByName(ARCHIVE_SHEET_NAME);
+      if (a) a.getRange(2, 6, Math.max(a.getMaxRows() - 1, 1), 1).setNumberFormat(LOCATION_DISPLAY_FORMAT);
+    }
+  } catch (e) { /* archive not created yet — fine */ }
+}
+
+/** Warning-only protection on Products column E (replaced, never duplicated, on re-run). */
+function applyFormulaProtection_(products) {
+  products.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(function(pr) {
+    if (pr.getDescription() === FORMULA_PROTECTION_DESC) pr.remove();
+  });
+  const range = products.getRange(2, 5, Math.max(products.getMaxRows() - 1, 1), 1);
+  range.protect().setDescription(FORMULA_PROTECTION_DESC).setWarningOnly(true);
 }
 
 /** Finds (or creates, the first time) the archive spreadsheet + tab. */
@@ -1088,6 +1170,7 @@ function archiveHistory_() {
     const before = archive.sheet.getLastRow();
     const start = before + 1;
     archive.sheet.getRange(start, 2, count, 1).setNumberFormat('@'); // keep product codes as text
+    archive.sheet.getRange(start, 6, count, 1).setNumberFormat(LOCATION_DISPLAY_FORMAT);
     archive.sheet.getRange(start, 1, count, HISTORY_HEADERS.length).setValues(rows);
     SpreadsheetApp.flush();
 
