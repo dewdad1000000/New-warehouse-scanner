@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "released": "2026-12-04",
-  "notes": "Speed: scans save to the Google Sheet faster. Moving an item now takes one trip to Google instead of two or more, the Sheet no longer rewrites its header rows on every scan, and the live activity list refreshes less often so it doesn't slow down scans. Each save now shows how long it took."
+  "notes": "History archive: once a month, History rows older than 90 days move to a separate Google Sheet called \"Optimus History Archive\" so the main Sheet never fills up. Nothing in the app changes."
 }

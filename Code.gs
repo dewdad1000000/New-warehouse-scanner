@@ -981,6 +981,127 @@ function handleSmartScan_(body) {
   });
 }
 
+// ============================================================
+// HISTORY ARCHIVE (v10, 2026-12-04)
+// ============================================================
+// Google Sheets caps a spreadsheet at a fixed number of cells (blank cells
+// count too), and History grows by 1–2 rows on every scan. So once a month,
+// rows older than ARCHIVE_KEEP_DAYS are MOVED from History into a separate
+// spreadsheet, "Optimus History Archive", in the same Google Drive. Nothing
+// is ever thrown away: rows are copied to the archive first, the copy is
+// checked, and only then are they removed from History.
+// Nothing else reads History except the app's live-activity list (last 25
+// rows), so inventory, Current Locations and Total On Hand are unaffected.
+//
+// ONE-TIME SETUP: in the Apps Script editor pick "installMonthlyArchive" in
+// the function dropdown → Run → approve the permission prompt. To archive
+// right away (any time), pick "archiveHistoryNow" → Run.
+const ARCHIVE_KEEP_DAYS = 90;
+const ARCHIVE_SPREADSHEET_NAME = 'Optimus History Archive';
+const ARCHIVE_SHEET_NAME = 'Archived History';
+const ARCHIVE_ID_PROP = 'HISTORY_ARCHIVE_ID';
+
+/** Run once by hand: schedules archiveHistory_ for the 1st of every month (~2 am). */
+function installMonthlyArchive() {
+  ScriptApp.getProjectTriggers().forEach(function(t) {
+    if (t.getHandlerFunction() === 'archiveHistoryScheduled') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('archiveHistoryScheduled').timeBased().onMonthDay(1).atHour(2).create();
+  const result = archiveHistory_();
+  Logger.log('Monthly archive scheduled (1st of each month, ~2am). ' + result.message);
+}
+
+/** Run by hand any time to archive right now. */
+function archiveHistoryNow() {
+  Logger.log(archiveHistory_().message);
+}
+
+/** What the monthly schedule calls. */
+function archiveHistoryScheduled() {
+  archiveHistory_();
+}
+
+/** Finds (or creates, the first time) the archive spreadsheet + tab. */
+function getArchiveSheet_() {
+  const props = PropertiesService.getScriptProperties();
+  let archiveSs = null;
+  const id = props.getProperty(ARCHIVE_ID_PROP);
+  if (id) {
+    try { archiveSs = SpreadsheetApp.openById(id); } catch (e) { archiveSs = null; }
+  }
+  if (!archiveSs) {
+    archiveSs = SpreadsheetApp.create(ARCHIVE_SPREADSHEET_NAME);
+    props.setProperty(ARCHIVE_ID_PROP, archiveSs.getId());
+  }
+  let sheet = archiveSs.getSheetByName(ARCHIVE_SHEET_NAME);
+  if (!sheet) {
+    sheet = archiveSs.getSheets()[0];
+    sheet.setName(ARCHIVE_SHEET_NAME);
+    sheet.getRange(1, 1, 1, HISTORY_HEADERS.length).setValues([HISTORY_HEADERS]);
+    formatHeader_(sheet, HISTORY_HEADERS.length);
+    sheet.setFrozenRows(1);
+    trimColumns_(sheet, HISTORY_HEADERS.length);
+  }
+  return { spreadsheet: archiveSs, sheet: sheet };
+}
+
+/** Deletes empty columns past `keep` — blank cells still count toward Google's cell cap. */
+function trimColumns_(sheet, keep) {
+  const max = sheet.getMaxColumns();
+  if (max <= keep) return;
+  // Never delete a column that has anything in it (e.g. one Steve added by
+  // hand) — only trims when every extra column is completely blank.
+  const lastRow = Math.max(1, sheet.getLastRow());
+  const extra = sheet.getRange(1, keep + 1, lastRow, max - keep).getValues();
+  const anyData = extra.some(function(r){ return r.some(function(v){ return v !== '' && v !== null; }); });
+  if (!anyData) sheet.deleteColumns(keep + 1, max - keep);
+}
+
+function archiveHistory_() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000); // same lock scans use, so a scan never lands mid-archive
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS);
+    trimColumns_(history, HISTORY_HEADERS.length);
+
+    const lastRow = history.getLastRow();
+    if (lastRow < 2) return { moved: 0, message: 'History is empty — nothing to archive.' };
+    const cutoff = new Date(Date.now() - ARCHIVE_KEEP_DAYS * 24 * 60 * 60 * 1000);
+
+    // History is append-only, so old rows are at the top. Count how many
+    // rows from row 2 down are older than the cutoff, stopping at the first
+    // recent one (never archives anything below a recent row).
+    const stamps = history.getRange(2, 1, lastRow - 1, 1).getValues();
+    let count = 0;
+    for (let i = 0; i < stamps.length; i++) {
+      const t = stamps[i][0];
+      const d = t instanceof Date ? t : new Date(t);
+      if (isNaN(d.getTime()) || d >= cutoff) break;
+      count++;
+    }
+    const archive = getArchiveSheet_();
+    const url = archive.spreadsheet.getUrl();
+    if (!count) return { moved: 0, message: 'Nothing older than ' + ARCHIVE_KEEP_DAYS + ' days. Archive: ' + url };
+
+    const rows = history.getRange(2, 1, count, HISTORY_HEADERS.length).getValues();
+    const before = archive.sheet.getLastRow();
+    const start = before + 1;
+    archive.sheet.getRange(start, 2, count, 1).setNumberFormat('@'); // keep product codes as text
+    archive.sheet.getRange(start, 1, count, HISTORY_HEADERS.length).setValues(rows);
+    SpreadsheetApp.flush();
+
+    // Only remove from History once the copy is confirmed in the archive.
+    if (archive.sheet.getLastRow() !== before + count) {
+      return { moved: 0, message: 'Archive copy could not be confirmed — History left untouched. Archive: ' + url };
+    }
+    history.deleteRows(2, count);
+    return { moved: count, message: 'Moved ' + count + ' History rows older than ' + ARCHIVE_KEEP_DAYS + ' days to the archive: ' + url };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function jsonOutput_(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
