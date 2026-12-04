@@ -372,13 +372,6 @@
     background:transparent;border:none;color:var(--bg);opacity:.6;font-size:1rem;
     cursor:pointer;padding:2px 6px;flex:none;line-height:1;
   }
-  /* ---------- shipping label (v7) ---------- */
-  .ship-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
-  .ship-grid .span2{grid-column:1 / -1;}
-  .ship-grid input{width:100%;}
-  .ship-section{border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;}
-  .ship-section summary{font-weight:700;cursor:pointer;}
-  .ship-preview{display:block;margin:0 auto;width:160px;height:240px;border:1px solid var(--border);border-radius:6px;background:#fff;}
 </style>
 </head>
 <body>
@@ -422,10 +415,6 @@
       <p class="muted small">Register a new product and get a ready-to-use code automatically — no need to pick a number yourself.</p>
       <button id="openProductBtn" class="secondary-btn full" type="button">+ Add New Product</button>
 
-      <p class="field-label">Shipping Labels</p>
-      <p class="muted small">Make a 4×6 shipping label any time, and edit your From address. A label is also offered automatically after every Sold scan.</p>
-      <button id="openShipBtn" class="secondary-btn full" type="button">📦 Make a Shipping Label</button>
-
       <p class="field-label">Label Printer</p>
       <p class="muted small">Prints the SKU code + QR code straight to your Polono P31S over Bluetooth, laid out like your sample label. Works in Chrome on Android — connect once on each phone and it's remembered after that.</p>
       <div class="status-row" id="printerStatusRow"></div>
@@ -464,7 +453,6 @@
              afterward) — this is the one place that starts that scan, so a
              brand-new code never sits registered-but-unplaced. -->
         <button id="productPlaceBtn" class="primary-btn full" type="button">📍 Scan It Into a Location</button>
-        <button id="productOtherLocBtn" class="secondary-btn full" type="button" hidden>📍 Use a Different Location</button>
         <button id="printProductLabelBtn" class="secondary-btn full" type="button">🖶 Print Label</button>
         <button id="productAddAnotherBtn" class="secondary-btn full" type="button">Add Another</button>
         <button id="productDoneBtn" class="secondary-btn full" type="button">Done — I'll place it later</button>
@@ -497,65 +485,9 @@
        this up automatically, so there's no "scan the origin first" step
        before this any more. Eyebrow/description text is filled in by JS
        (openLocationPicker) since the same markup serves both modes. -->
-  <!-- Shipping label (v7, 2026-11-28). Offered after every successful Sold
-       scan, or from Settings. Draws the label as a 4x6 image (203 dpi, the
-       Nelko PL70e-BT's resolution) and hands it to the printer's own phone
-       app (Labelife) through Android's Share screen. -->
-  <div id="shipOverlay" class="overlay" hidden>
-    <div class="overlay-card">
-      <div class="overlay-head">
-        <div>
-          <p class="eyebrow">Shipping Label</p>
-          <h2 id="shipTitle">Print a shipping label?</h2>
-        </div>
-        <button class="icon-btn" id="shipCloseBtn" aria-label="Close">✕</button>
-      </div>
-      <p class="muted small" id="shipSaleInfo"></p>
-
-      <div class="ship-section">
-        <p style="font-weight:700;">SKU</p>
-        <input id="shipSku" placeholder="SKU number, e.g. P0005" autocomplete="off" style="font-family:var(--font-mono);">
-        <p class="muted small">Prints as the SKU number and its QR code. Filled in automatically after a Sold scan — change it if needed.</p>
-      </div>
-
-      <div class="ship-section">
-        <p style="font-weight:700;">To (recipient)</p>
-        <div class="ship-grid">
-          <input class="span2" id="toName" placeholder="Name" autocomplete="off">
-          <input class="span2" id="toAddress" placeholder="Address" autocomplete="off">
-          <input class="span2" id="toCity" placeholder="City" autocomplete="off">
-          <input id="toState" placeholder="State" autocomplete="off">
-          <input id="toZip" placeholder="Zip code" inputmode="numeric" autocomplete="off">
-          <input class="span2" id="toPhone" placeholder="Phone number" inputmode="tel" autocomplete="off">
-        </div>
-      </div>
-
-      <details class="ship-section" id="fromDetails">
-        <summary>From (our information) — <span id="fromSummary" class="muted small"></span></summary>
-        <div class="ship-grid">
-          <input class="span2" id="fromName" placeholder="Name" autocomplete="off">
-          <input class="span2" id="fromAddress" placeholder="Address" autocomplete="off">
-          <input class="span2" id="fromCity" placeholder="City" autocomplete="off">
-          <input id="fromState" placeholder="State" autocomplete="off">
-          <input id="fromZip" placeholder="Zip code" inputmode="numeric" autocomplete="off">
-          <input class="span2" id="fromPhone" placeholder="Phone number" inputmode="tel" autocomplete="off">
-        </div>
-        <button id="saveFromBtn" class="secondary-btn full" type="button">Save Our Information</button>
-      </details>
-
-      <p class="field-label">Preview</p>
-      <canvas id="shipPreview" class="ship-preview" width="812" height="1218"></canvas>
-
-      <button id="shipSendBtn" class="primary-btn full" type="button">🖨 Send to Printer</button>
-      <button id="shipSaveImgBtn" class="secondary-btn full" type="button">⬇ Save Label Image</button>
-      <p class="muted small">"Send to Printer" opens your phone's Share screen — pick <b>Labelife</b> (the Nelko printer app) and print it at 4×6. Or save the image and open it in Labelife yourself.</p>
-      <button id="shipSkipBtn" class="secondary-btn full" type="button">Skip — no label</button>
-    </div>
-  </div>
-
   <div id="moveLocationOverlay" class="overlay" hidden>
     <div class="overlay-card">
-      <p class="eyebrow" id="locPickerEyebrow">Sold</p>
+      <p class="eyebrow" id="locPickerEyebrow">Move Stock</p>
       <h1>Which location?</h1>
       <p class="muted small">Code <span id="moveLocProductCode" style="font-family:var(--font-mono);color:var(--text);font-weight:600;"></span> is currently recorded in more than one spot — <span id="locPickerDesc">tap the one you're moving it from</span>.</p>
       <div id="moveLocationList" class="move-location-list"></div>
@@ -587,15 +519,6 @@
       </div>
     </section>
 
-    <!-- v6 (2026-11-28): resume scanning into the shelf that's already set,
-         without rescanning its label. Hidden until a location is set. -->
-    <section class="scan-actions single" id="keepScanningWrap" hidden>
-      <button id="keepScanningBtn" class="action-btn primary" type="button">
-        <span class="action-icon">▶</span>
-        <span id="keepScanningLabel">Keep Scanning</span>
-      </button>
-    </section>
-
     <section class="scan-actions single">
       <button id="scanLocationBtn" class="action-btn outline" type="button">
         <span class="action-icon">▦</span>
@@ -603,16 +526,20 @@
       </button>
     </section>
 
-    <!-- v5 (2026-11-28): no Add Stock or Move Stock buttons. Scanning a
-         location drops straight into "smart" product scanning: a product
-         that isn't recorded anywhere yet gets added here, a product that's
-         recorded on another shelf gets moved here (all of it), and a
-         product that's already here is just confirmed. See
-         beginSmartScan. Sold is the only other action. -->
-    <section class="scan-actions single">
+    <!-- Add Stock has no button of its own (2026-11-26) — scanning a
+         location above already drops straight into scanning products to
+         add there; see the 'location' branch of handleDecode. These two
+         are for the other two things you'd do once a location is set:
+         selling inventory out of wherever it's currently recorded, or
+         moving it to the location just scanned above. -->
+    <section class="scan-actions">
       <button id="scanSoldBtn" class="action-btn outline" type="button" disabled>
         <span class="action-icon">$</span>
         <span>Sold</span>
+      </button>
+      <button id="scanMoveBtn" class="action-btn outline" type="button" disabled>
+        <span class="action-icon">⇄</span>
+        <span>Move Stock</span>
       </button>
     </section>
 
@@ -676,7 +603,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 8;
+  var APP_VERSION = 4;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -687,7 +614,7 @@
   var sessionRemoved = 0;
   var config = { webAppUrl: DEFAULT_WEB_APP_URL, scannerNames: [] };
   var feedPollTimer = null;
-  var currentMode = null; // 'location' | 'add' | 'sold'  ('add' = v5 smart add-or-move)
+  var currentMode = null; // 'location' | 'add' | 'move' | 'sold'
   var codeReader = null;
   var scanControls = null;
   // Some phones with 3+ rear lenses (several Samsung Galaxy models among
@@ -709,8 +636,7 @@
   // resolvedLocation/resolvedQty carry that lookup result through to the
   // qtyConfirmBtn handler for 'sold'; they're unused for 'add'.
   var pendingScan = null;
-  // (v5: the Move Stock button is gone — moving now happens automatically
-  // in 'add' mode, see beginSmartScan.) Move Stock no longer had a pendingMove spanning multiple scans
+  // Move Stock no longer has a pendingMove spanning multiple scans
   // (2026-11-26) — the destination is simply whatever's already active
   // (set only by the Scan Location button), so a product scan in 'move'
   // mode now resolves its origin and submits the move in one go, with
@@ -731,7 +657,7 @@
    'settingsOverlay','settingsBtn','closeSettingsBtn','webAppUrlInput','connectionStatus','saveUrlBtn',
    'rosterChips','rosterForm','rosterInput',
    'whoBtn','locationBanner','locationLabel','locationCode',
-   'scanLocationBtn','scanSoldBtn','sessionCount','keepScanningWrap','keepScanningBtn','keepScanningLabel','productOtherLocBtn',
+   'scanLocationBtn','scanSoldBtn','scanMoveBtn','sessionCount',
    'scanStatus','scanStatusText',
    'feedList','feedEmpty','feedMeta',
    'viewfinder','video','scanCaption','cancelScanBtn','scanFlash','switchCameraBtn',
@@ -743,11 +669,7 @@
    'productRecentList','productRecentEmpty',
    'printerStatusRow','connectPrinterBtn','printTestLabelBtn','printProductLabelBtn',
    'versionTag','settingsVersionText','updateStatusRow','checkUpdateBtn',
-   'updateBanner','updateNowBtn','dismissUpdateBtn',
-   'openShipBtn','shipOverlay','shipTitle','shipCloseBtn','shipSaleInfo','shipSku',
-   'toName','toAddress','toCity','toState','toZip','toPhone',
-   'fromDetails','fromSummary','fromName','fromAddress','fromCity','fromState','fromZip','fromPhone','saveFromBtn',
-   'shipPreview','shipSendBtn','shipSaveImgBtn','shipSkipBtn'
+   'updateBanner','updateNowBtn','dismissUpdateBtn'
   ].forEach(function(id){ el[id] = document.getElementById(id); });
 
   el.versionTag.textContent = 'v' + APP_VERSION;
@@ -815,14 +737,13 @@
       el.locationLabel.textContent = 'Scanning into';
       el.locationCode.textContent = activeLocation;
       el.scanSoldBtn.disabled = false;
-      el.keepScanningWrap.hidden = false;
-      el.keepScanningLabel.textContent = 'Keep Scanning into ' + activeLocation;
+      el.scanMoveBtn.disabled = false;
     } else {
       el.locationBanner.classList.add('is-empty');
       el.locationLabel.textContent = 'No location set';
       el.locationCode.textContent = 'Scan a location QR to begin';
       el.scanSoldBtn.disabled = true;
-      el.keepScanningWrap.hidden = true;
+      el.scanMoveBtn.disabled = true;
     }
     renderSessionCount();
   }
@@ -1070,10 +991,6 @@
           el.productResultQr.src = qrImageUrl(resp.productCode);
           el.productFormView.hidden = true;
           el.productResultView.hidden = false;
-          // v6: if a shelf is already set, offer to stage the new product
-          // right there (scan its new label to place it) — or pick another.
-          el.productPlaceBtn.textContent = activeLocation ? ('📍 Scan It Into ' + activeLocation) : '📍 Scan It Into a Location';
-          el.productOtherLocBtn.hidden = !activeLocation;
           loadRecentProducts();
           toast('Registered ' + resp.productCode);
         } else {
@@ -1091,18 +1008,6 @@
   el.productDoneBtn.addEventListener('click', function(){ el.productOverlay.hidden = true; });
   el.productPlaceBtn.addEventListener('click', function(){
     el.productOverlay.hidden = true;
-    el.settingsOverlay.hidden = true;
-    ensureAudio();
-    if (activeLocation) {
-      setScanStatus('Scanning into ' + activeLocation + ' — scan the new product\'s label to place it.');
-      startScan('add');
-    } else {
-      startScan('location');
-    }
-  });
-  el.productOtherLocBtn.addEventListener('click', function(){
-    el.productOverlay.hidden = true;
-    el.settingsOverlay.hidden = true;
     ensureAudio();
     startScan('location');
   });
@@ -1696,7 +1601,10 @@
   }
 
   function renderViewfinderHeader(){
-    if (currentMode === 'sold') {
+    if (currentMode === 'move') {
+      el.vfLocationLabel.textContent = 'Moving to';
+      el.vfLocationName.textContent = activeLocation || '—';
+    } else if (currentMode === 'sold') {
       // Sold doesn't show activeLocation up here (2026-11-26) — it isn't
       // necessarily where the product's coming from, since Sold finds that
       // itself via lookup. See beginSoldLookup.
@@ -1771,7 +1679,8 @@
   function scanCaptionFor(mode){
     switch (mode) {
       case 'location': return 'Point at the location QR code';
-      case 'add': return 'Scanning into ' + activeLocation + ' — new items get added, items from other shelves get moved here.';
+      case 'add': return 'Adding stock at ' + activeLocation + ' — point at a product QR code.';
+      case 'move': return 'Moving stock to ' + activeLocation + ' — point at a product QR code.';
       case 'sold': return 'Marking stock sold — point at a product QR code.';
       default: return '';
     }
@@ -1924,10 +1833,7 @@
       // Resume scanning immediately either way — a rejected or failed scan
       // just means the user tries again (same code or a different one),
       // never a dead end that needs Done + Scan again to recover from.
-      // v7: EXCEPT a successful sale, which first offers a shipping label;
-      // scanning resumes when that screen is closed (see closeShipOverlay).
-      var offerLabel = mode === 'sold' && resp && resp.ok;
-      if (!offerLabel) startScan(mode);
+      startScan(mode);
       if (resp && resp.ok) {
         flashOk();
         vibrate(60);
@@ -1946,7 +1852,6 @@
         } else {
           setScanStatus('Sold ' + n + ' ' + label + ' from ' + loc + ' — ' +
             (resp.newQuantity > 0 ? resp.newQuantity + ' left there.' : 'none left there.'), 'ok');
-          openShipOverlay({ productCode: productCode, productName: resp.productName || '', quantity: n, soldFrom: loc, resumeMode: 'sold' });
         }
       } else {
         flashBad();
@@ -1979,7 +1884,7 @@
       flashOk();
       playBeep();
       renderLocation();
-      setScanStatus('Location set to ' + activeLocation + '. Scan products — new ones get added here, ones from other shelves get moved here.', 'ok');
+      setScanStatus('Location set to ' + activeLocation + '. Scanning products now adds them here.', 'ok');
       // Scan Location is the only thing that ever changes the active
       // location (2026-11-26, per Steve) — there's no separate Add Stock
       // button any more, so capturing the location rolls straight into
@@ -1997,9 +1902,23 @@
       }
       vibrate(40);
       flashOk();
-      // v5: look the product up first, then add / move / confirm — see
-      // beginSmartScan below.
-      beginSmartScan(text);
+      // Pause here and ask how many units — doesn't record anything or
+      // validate the code against the Products registry until the quantity
+      // is confirmed (see the qtyConfirmBtn handler above).
+      openQuantityPrompt('add', text);
+    } else if (currentMode === 'move') {
+      if (!activeLocation) return;
+      if (isLocationCode(text)) {
+        vibrate([40, 70, 40]);
+        flashBad();
+        playErrorBeep();
+        setScanStatus('That was a location code — to change the destination, cancel and tap Scan Location.', 'error');
+        restartScan('move', '⚠ That was a location code — to change the destination, cancel and tap Scan Location.');
+        return;
+      }
+      vibrate(40);
+      flashOk();
+      beginMoveLookup(text);
     } else if (currentMode === 'sold') {
       if (isLocationCode(text)) {
         vibrate([40, 70, 40]);
@@ -2022,7 +1941,7 @@
   var lastPickerMode = null;
   function openLocationPicker(mode, productCode, locations, onPick){
     lastPickerMode = mode;
-    el.locPickerEyebrow.textContent = 'Sold';
+    el.locPickerEyebrow.textContent = mode === 'sold' ? 'Sold' : 'Move Stock';
     el.locPickerDesc.textContent = mode === 'sold' ? 'tap the one you\'re selling from' : 'tap the one you\'re moving it from';
     el.moveLocProductCode.textContent = productCode;
     el.moveLocationList.innerHTML = '';
@@ -2047,109 +1966,77 @@
 
   el.moveLocationCancelBtn.addEventListener('click', function(){
     closeLocationPicker();
-    startScan(lastPickerMode || 'sold');
+    startScan(lastPickerMode || 'move');
   });
 
-  // ---------- Smart scan: add or move (v5, 2026-11-28) ----------
-  // Per Steve: once a location is scanned, he wants to scan ANY product into
-  // it without pressing anything else, whether it's brand new or coming
-  // from another shelf, and History still has to show where it's been.
-  // So every product scan in 'add' mode looks the product up first
-  // (?action=productLocations, unchanged since v3) and then:
-  //   - recorded nowhere            → ask how many, then a plain Add here.
-  //   - recorded ONLY here already  → just confirm it; nothing is written
-  //     (Steve chose "never add" here, so a recount can't create phantom
-  //     stock).
-  //   - recorded on any other shelf → move ALL of it here, no questions
-  //     (a SKU's units always move together, per Steve). If it's on more
-  //     than one other shelf, every one of them gets moved here, which
-  //     regroups a split SKU onto this shelf — Steve, 2026-11-28: from
-  //     now on a SKU's units stay together, and anything that has to live
-  //     somewhere else gets its own new SKU. Each move uses the existing
-  //     moveStock op, so History gets its usual Move Out + Move In pair.
-  function beginSmartScan(productCode){
+  // ---------- Move Stock (2026-11-26 redesign) ----------
+  // Move Stock no longer asks for a destination of its own, and no longer
+  // asks how many to move — per Steve, units of the same SKU always move
+  // together, and the destination is simply whatever's already active
+  // (set only by the Scan Location button). So scanning a product in 'move'
+  // mode now does the whole thing in one step: look up where it currently
+  // is, then move all of it there, with nothing left pending in between.
+  function beginMoveLookup(productCode){
     pauseScan();
     el.scanCaption.textContent = 'Looking up ' + productCode + '…';
-    var here = activeLocation;
     fetchProductLocations(productCode).then(function(resp){
       if (!resp || !resp.ok) {
         flashBad();
         vibrate([40, 70, 40]);
         playErrorBeep();
         setScanStatus((resp && resp.message) || 'Could not look up that product — check your connection and try again.', 'error');
-        restartScan('add', scanCaptionFor('add'));
+        restartScan('move', scanCaptionFor('move'));
         return;
       }
       var locations = Array.isArray(resp.locations) ? resp.locations : [];
-      var others = locations.filter(function(l){ return l.location !== here; });
-      var hereRow = locations.filter(function(l){ return l.location === here; })[0];
-      if (!locations.length) {
-        // Not recorded anywhere yet — brand-new stock. The quantity prompt
-        // and the Products-registry check work exactly as before.
-        openQuantityPrompt('add', productCode);
-      } else if (!others.length) {
-        playBeep();
-        setScanStatus('✓ ' + productCode + ' is already at ' + here + ' (' + hereRow.quantity + ' on hand) — nothing changed.', 'ok');
-        restartScan('add', scanCaptionFor('add'));
-      } else {
-        others.sort(function(a, b){ return b.quantity - a.quantity; });
-        moveAllHere(productCode, others, here);
-      }
-    });
-  }
-
-  // Moves every listed {location, quantity} row to `here`, one moveStock
-  // request at a time (each one is atomic on the server; running them one
-  // after another avoids two requests racing for the same rows).
-  function moveAllHere(productCode, sources, here){
-    el.scanCaption.textContent = 'Moving ' + productCode + ' here…';
-    var done = [];
-    var label = productCode;
-    var finalQty = null;
-    var failMsg = '';
-    var i = 0;
-    function next(){
-      if (i >= sources.length) return Promise.resolve();
-      var src = sources[i++];
-      return submitMoveStock(productCode, src.location, here, src.quantity).then(function(r){
-        if (r && r.ok) {
-          var moved = (typeof r.movedQuantity === 'number') ? r.movedQuantity : src.quantity;
-          if (r.productName) label = r.productName;
-          if (typeof r.newDestQuantity === 'number') finalQty = r.newDestQuantity;
-          done.push({ from: src.location, qty: moved });
-          var now = Date.now();
-          recordLocalEvent({
-            productCode: productCode, productName: r.productName || '',
-            action: 'move out', quantity: moved, location: src.location,
-            scannedBy: scannerName || 'Unknown', timestamp: now
-          });
-          recordLocalEvent({
-            productCode: productCode, productName: r.productName || '',
-            action: 'move in', quantity: moved, location: here,
-            scannedBy: scannerName || 'Unknown', timestamp: now + 1
-          });
-          return next();
-        }
-        failMsg = (r && r.message) || 'Could not save that move — try scanning it again.';
-      });
-    }
-    next().then(function(){
-      if (done.length) {
-        flashOk();
-        vibrate(60);
-        playBeep();
-        var fromText = done.map(function(d){ return d.from + ' (' + d.qty + ')'; }).join(', ');
-        var msg = 'Moved ' + label + ' to ' + here + ' from ' + fromText +
-          (finalQty !== null ? ' — now ' + finalQty + ' here.' : '.');
-        if (failMsg) msg += ' ⚠ Not everything moved: ' + failMsg;
-        setScanStatus(msg, failMsg ? 'error' : 'ok');
+      if (locations.length > 1) {
+        locations.sort(function(a, b){ return b.quantity - a.quantity; });
+        openLocationPicker('move', productCode, locations, function(loc){
+          submitMoveTo(productCode, loc.location, loc.quantity);
+        });
+      } else if (locations.length === 1) {
+        submitMoveTo(productCode, locations[0].location, locations[0].quantity);
       } else {
         flashBad();
         vibrate([40, 70, 40]);
         playErrorBeep();
-        setScanStatus(failMsg || 'Could not save that move — try again.', 'error');
+        setScanStatus(productCode + ' isn\'t currently recorded anywhere — nothing to move. Scan it in with Scan Location instead.', 'error');
+        restartScan('move', scanCaptionFor('move'));
       }
-      restartScan('add', scanCaptionFor('add'));
+    });
+  }
+
+  function submitMoveTo(productCode, fromLocation, quantity){
+    el.scanCaption.textContent = 'Saving…';
+    submitMoveStock(productCode, fromLocation, activeLocation, quantity).then(function(resp){
+      if (resp && resp.ok) {
+        flashOk();
+        vibrate(60);
+        playBeep();
+        var label = resp.productName || productCode;
+        var moved = (typeof resp.movedQuantity === 'number') ? resp.movedQuantity : quantity;
+        var now = Date.now();
+        // Two feed entries, same as the two History rows Code.gs writes —
+        // one for the location it left, one for the location it landed in.
+        recordLocalEvent({
+          productCode: productCode, productName: resp.productName || '',
+          action: 'move out', quantity: moved, location: fromLocation,
+          scannedBy: scannerName || 'Unknown', timestamp: now
+        });
+        recordLocalEvent({
+          productCode: productCode, productName: resp.productName || '',
+          action: 'move in', quantity: moved, location: activeLocation,
+          scannedBy: scannerName || 'Unknown', timestamp: now + 1
+        });
+        setScanStatus('Moved ' + moved + ' ' + label + ' from ' + fromLocation + ' to ' + activeLocation + '.', 'ok');
+        restartScan('move', scanCaptionFor('move'));
+      } else {
+        flashBad();
+        vibrate([40, 70, 40]);
+        playErrorBeep();
+        setScanStatus((resp && resp.message) || 'Could not save that move — try again.', 'error');
+        restartScan('move', scanCaptionFor('move'));
+      }
     });
   }
 
@@ -2191,12 +2078,7 @@
 
   el.scanLocationBtn.addEventListener('click', function(){ ensureAudio(); startScan('location'); });
   el.scanSoldBtn.addEventListener('click', function(){ ensureAudio(); if (!el.scanSoldBtn.disabled) startScan('sold'); });
-  el.keepScanningBtn.addEventListener('click', function(){
-    if (!activeLocation) return;
-    ensureAudio();
-    setScanStatus('Scanning into ' + activeLocation + '. Tap Scan Location to change it.');
-    startScan('add');
-  });
+  el.scanMoveBtn.addEventListener('click', function(){ ensureAudio(); if (!el.scanMoveBtn.disabled) startScan('move'); });
   el.cancelScanBtn.addEventListener('click', stopScan);
   el.switchCameraBtn.addEventListener('click', function(){
     if (!availableCameras.length) return;
@@ -2210,291 +2092,6 @@
     toast('Switched camera — remembered for next time too');
     restartScan(currentMode, el.scanCaption.textContent);
   });
-
-
-  // ---------- shipping labels (v7, 2026-11-28) ----------
-  // Steve's printer for these is a Nelko PL70e-BT (4x6 thermal, 203 dpi),
-  // which phones drive through Nelko's "Labelife" app — there's no
-  // published Bluetooth command set to talk to it directly like the small
-  // Polono. So the label is drawn here as a 4x6 PNG at the printer's native
-  // 203 dpi (812 x 1218 px) and handed to Labelife via the Android Share
-  // screen (navigator.share with a file), with "Save Label Image" as a
-  // fallback. The From address is shared by every phone (Sheet tab
-  // "Sender Info", cached in localStorage), and every label printed is
-  // logged to the Sheet's "Shipments" tab. Inventory is never touched here.
-  var LABEL_W = 812, LABEL_H = 1218; // 4in x 6in @ 203 dpi
-  var ADDR_KEYS = ['name','address','city','state','zip','phone'];
-  var shipCtx = null;       // { productCode, productName, quantity, soldFrom, resumeMode }
-  var shipLogged = false;
-  var senderInfo = {};
-  try { senderInfo = JSON.parse(localStorage.getItem('wh_sender') || '{}') || {}; } catch(e) { senderInfo = {}; }
-
-  function cap(k){ return k.charAt(0).toUpperCase() + k.slice(1); }
-  function readAddr(prefix){
-    var o = {};
-    ADDR_KEYS.forEach(function(k){ o[k] = el[prefix + cap(k)].value.trim(); });
-    return o;
-  }
-  function fillAddr(prefix, o){
-    ADDR_KEYS.forEach(function(k){ el[prefix + cap(k)].value = (o && o[k]) || ''; });
-  }
-  function cityLine(a){
-    var st = [a.state, a.zip].filter(Boolean).join(' ');
-    return [a.city, st].filter(Boolean).join(', ');
-  }
-  function renderFromSummary(){
-    var f = readAddr('from');
-    el.fromSummary.textContent = f.name ? (f.name + (f.city ? ', ' + f.city : '')) : 'not set yet — tap to enter';
-  }
-
-  function loadSenderFromSheet(){
-    if (!config.webAppUrl) return;
-    var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
-    fetch(config.webAppUrl + sep + 'action=senderInfo')
-      .then(function(r){ return r.json(); })
-      .then(function(d){
-        if (d && d.ok && d.sender && d.sender.name) {
-          senderInfo = d.sender;
-          try { localStorage.setItem('wh_sender', JSON.stringify(senderInfo)); } catch(e) {}
-          if (!el.shipOverlay.hidden && !el.fromDetails.open) { fillAddr('from', senderInfo); renderFromSummary(); drawShipPreview(); }
-        }
-      }).catch(function(){});
-  }
-
-  function postJson(payload){
-    if (!config.webAppUrl) return Promise.resolve({ ok: false, message: 'No Google Sheet connected yet.' });
-    return fetch(config.webAppUrl, {
-      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload)
-    }).then(function(r){ return r.json(); })
-      .catch(function(){ return { ok: false, message: 'Could not reach your Google Sheet — check your connection.' }; });
-  }
-
-  // Draws lines of text top-down inside a box, shrinking any line that's too
-  // wide (long street names) so nothing is ever cut off.
-  // Shrinks a too-wide line down to 80% of its size at most; past that it
-  // wraps onto a second line at a space instead, so long street names stay
-  // readable (especially on the tiny corner label).
-  function drawLines(ctx, lines, x, y, maxW){
-    function fontFor(l, size){ return (l.bold ? 'bold ' : '') + size + 'px Arial, Helvetica, sans-serif'; }
-    lines.forEach(function(l){
-      if (!l.text) { y += l.gap || 0; return; }
-      var size = l.size, minSize = Math.max(8, Math.round(l.size * 0.8));
-      ctx.font = fontFor(l, size);
-      while (size > minSize && ctx.measureText(l.text).width > maxW) { size -= 1; ctx.font = fontFor(l, size); }
-      var parts = [l.text];
-      if (ctx.measureText(l.text).width > maxW) {
-        var words = l.text.split(' '), first = '';
-        for (var i = 0; i < words.length; i++) {
-          var trial = first ? first + ' ' + words[i] : words[i];
-          if (ctx.measureText(trial).width > maxW && first) { parts = [first, words.slice(i).join(' ')]; break; }
-          first = trial;
-        }
-      }
-      ctx.textAlign = l.center ? 'center' : 'left';
-      parts.forEach(function(t, idx){
-        var sz = size;
-        ctx.font = fontFor(l, sz);
-        while (sz > 8 && ctx.measureText(t).width > maxW) { sz -= 1; ctx.font = fontFor(l, sz); }
-        ctx.fillText(t, l.center ? x + maxW / 2 : x, y + sz);
-        y += sz + (idx < parts.length - 1 ? Math.round(sz * 0.15) : (l.after || Math.round(sz * 0.25)));
-      });
-    });
-    return y;
-  }
-
-  function addrLines(a, nameSize, size){
-    return [
-      { text: a.name, size: nameSize, bold: true },
-      { text: a.address, size: size },
-      { text: cityLine(a), size: size },
-      { text: a.phone, size: size }
-    ];
-  }
-
-  function drawFullLabel(ctx, from, to){
-    var m = 40, w = LABEL_W - m * 2, y = m;
-    ctx.fillStyle = '#000';
-    y = drawLines(ctx, [{ text: 'FROM:', size: 26, bold: true }].concat(addrLines(from, 30, 28)), m, y, w);
-    y += 24;
-    ctx.fillRect(m, y, w, 4);
-    y += 40;
-    y = drawLines(ctx, [{ text: 'TO:', size: 36, bold: true, after: 16 }].concat(addrLines(to, 72, 58)), m + 20, y, w - 20);
-    drawSkuBlock(ctx, el.shipSku.value.trim(), y + 10, LABEL_H - m - 170 - 10);
-    // Thank You banner along the bottom
-    var bh = 170, by = LABEL_H - m - bh;
-    ctx.lineWidth = 6;
-    ctx.strokeRect(m, by, w, bh);
-    ctx.font = 'bold 96px Georgia, "Times New Roman", serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Thank You!', LABEL_W / 2, by + bh / 2 + 34);
-    ctx.textAlign = 'left';
-  }
-
-  // SKU block (v8): QR code on the left, SKU number on the right, in the
-  // open space between the TO address and the Thank You banner. QR is
-  // generated locally (qrcode-generator, already loaded for the Polono).
-  function drawSkuBlock(ctx, sku, top, bottom){
-    if (!sku) return;
-    var m = 40, size = Math.min(260, bottom - top - 20);
-    if (size < 120) return;
-    var y = top + Math.round((bottom - top - size) / 2);
-    try {
-      var qr = qrcode(0, 'M');
-      qr.addData(sku); qr.make();
-      var n = qr.getModuleCount(), quiet = 2, cell = Math.floor(size / (n + quiet * 2));
-      var drawn = cell * (n + quiet * 2);
-      ctx.fillStyle = '#fff'; ctx.fillRect(m, y, drawn, drawn);
-      ctx.fillStyle = '#000';
-      for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) {
-        if (qr.isDark(r, c)) ctx.fillRect(m + (c + quiet) * cell, y + (r + quiet) * cell, cell, cell);
-      }
-      size = drawn;
-    } catch(e) { size = 0; }
-    var tx = m + size + 30, tw = LABEL_W - m - tx;
-    drawLines(ctx, [
-      { text: 'SKU', size: 32, bold: true, after: 10 },
-      { text: sku, size: 72, bold: true }
-    ], tx, y + Math.max(0, size / 2 - 70), tw);
-  }
-
-  function renderShipLabel(canvas){
-    var ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, LABEL_W, LABEL_H);
-    ctx.textBaseline = 'alphabetic';
-    var from = readAddr('from'), to = readAddr('to');
-    drawFullLabel(ctx, from, to);
-    return canvas;
-  }
-
-  function drawShipPreview(){
-    renderShipLabel(el.shipPreview);
-    // A faint outline on the preview ONLY, so the small label's corner and
-    // the 4x6 edge are visible on screen — never part of the printed image.
-    var ctx = el.shipPreview.getContext('2d');
-    ctx.strokeStyle = '#bbb'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, LABEL_W - 4, LABEL_H - 4);
-    ctx.strokeStyle = '#000';
-  }
-
-  function openShipOverlay(ctxInfo){
-    shipCtx = ctxInfo || null;
-    shipLogged = false;
-    if (shipCtx && shipCtx.productCode) {
-      el.shipTitle.textContent = 'Print a shipping label?';
-      el.shipSaleInfo.textContent = 'Sold ' + shipCtx.quantity + ' ' + (shipCtx.productName || shipCtx.productCode) + ' (' + shipCtx.productCode + ') from ' + shipCtx.soldFrom + '.';
-      el.shipSkipBtn.textContent = 'Skip — no label';
-    } else {
-      el.shipTitle.textContent = 'Make a shipping label';
-      el.shipSaleInfo.textContent = '';
-      el.shipSkipBtn.textContent = 'Close';
-    }
-    fillAddr('to', {});
-    fillAddr('from', senderInfo);
-    el.fromDetails.open = !senderInfo.name;
-    renderFromSummary();
-    el.shipSku.value = (shipCtx && shipCtx.productCode) || '';
-    drawShipPreview();
-    el.viewfinder.hidden = true;
-    el.settingsOverlay.hidden = true;
-    el.shipOverlay.hidden = false;
-    loadSenderFromSheet();
-  }
-
-  function closeShipOverlay(){
-    el.shipOverlay.hidden = true;
-    var resume = shipCtx && shipCtx.resumeMode;
-    shipCtx = null;
-    if (resume) startScan(resume);
-  }
-
-  function shipMissing(){
-    var to = readAddr('to'), from = readAddr('from'), miss = [];
-    if (!to.name || !to.address || !to.city || !to.state || !to.zip) miss.push('recipient name / address / city / state / zip');
-    if (!from.name || !from.address || !from.city || !from.state || !from.zip) miss.push('our From information');
-    return miss;
-  }
-
-  function logShipmentOnce(){
-    if (shipLogged) return;
-    shipLogged = true;
-    postJson({
-      op: 'logShipment',
-      productCode: el.shipSku.value.trim(), productName: (shipCtx && el.shipSku.value.trim() === shipCtx.productCode) ? shipCtx.productName : '',
-      quantity: shipCtx ? shipCtx.quantity : '', soldFrom: shipCtx ? shipCtx.soldFrom : '',
-      recipient: readAddr('to'), labelSize: '4x6',
-      printedBy: scannerName || 'Unknown', timestamp: Date.now()
-    }).then(function(r){ if (!r || !r.ok) { shipLogged = false; toast('Label made, but it could not be logged to the Sheet.'); } });
-  }
-
-  function labelFileName(){
-    var who = (readAddr('to').name || 'label').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
-    return 'optimus-label-' + (who || 'label') + '.png';
-  }
-
-  function makeLabelBlob(){
-    var c = document.createElement('canvas');
-    c.width = LABEL_W; c.height = LABEL_H;
-    renderShipLabel(c);
-    return new Promise(function(res){ c.toBlob(function(b){ res(b); }, 'image/png'); });
-  }
-
-  function downloadBlob(blob, name){
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url; a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
-  }
-
-  function shipGuard(){
-    var miss = shipMissing();
-    if (miss.length) { toast('Fill in ' + miss.join(' and ') + ' first.'); if (miss.join('').indexOf('From') !== -1) el.fromDetails.open = true; return false; }
-    return true;
-  }
-
-  el.shipSendBtn.addEventListener('click', function(){
-    if (!shipGuard()) return;
-    makeLabelBlob().then(function(blob){
-      var name = labelFileName();
-      var file = null;
-      try { file = new File([blob], name, { type: 'image/png' }); } catch(e) {}
-      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-        navigator.share({ files: [file], title: 'Shipping label' })
-          .then(function(){ logShipmentOnce(); toast('Sent — print it from Labelife at 4×6.'); })
-          .catch(function(err){ if (!(err && err.name === 'AbortError')) { downloadBlob(blob, name); logShipmentOnce(); toast('Share not available — saved the label image instead.'); } });
-      } else {
-        downloadBlob(blob, name);
-        logShipmentOnce();
-        toast('Saved the label image — open it in Labelife to print.');
-      }
-    });
-  });
-  el.shipSaveImgBtn.addEventListener('click', function(){
-    if (!shipGuard()) return;
-    makeLabelBlob().then(function(blob){ downloadBlob(blob, labelFileName()); logShipmentOnce(); toast('Label image saved.'); });
-  });
-
-  el.saveFromBtn.addEventListener('click', function(){
-    var f = readAddr('from');
-    senderInfo = f;
-    try { localStorage.setItem('wh_sender', JSON.stringify(f)); } catch(e) {}
-    renderFromSummary();
-    el.saveFromBtn.disabled = true; el.saveFromBtn.textContent = 'Saving…';
-    postJson({ op: 'saveSender', sender: f }).then(function(r){
-      el.saveFromBtn.disabled = false; el.saveFromBtn.textContent = 'Save Our Information';
-      toast(r && r.ok ? 'Our information saved for every phone.' : 'Saved on this phone only — could not reach the Sheet.');
-      if (r && r.ok) el.fromDetails.open = false;
-    });
-  });
-
-  el.shipSku.addEventListener('input', drawShipPreview);
-  ADDR_KEYS.forEach(function(k){
-    el['to' + cap(k)].addEventListener('input', drawShipPreview);
-    el['from' + cap(k)].addEventListener('input', function(){ renderFromSummary(); drawShipPreview(); });
-  });
-  el.shipSkipBtn.addEventListener('click', closeShipOverlay);
-  el.shipCloseBtn.addEventListener('click', closeShipOverlay);
-  el.openShipBtn.addEventListener('click', function(){ openShipOverlay(null); });
 
   // ---------- boot ----------
   function boot(){

@@ -1,5 +1,5 @@
 {
-  "version": 8,
-  "released": "2026-11-28",
-  "notes": "Shipping labels: after a Sold scan, Optimus offers a 4x6 shipping label with From, To, the SKU number and its QR code, and Thank You, sent to the Nelko printer through Labelife. Our From information is saved for every phone, and each label is logged to a new Shipments tab."
+  "version": 4,
+  "released": "2026-11-26",
+  "notes": "Redesigned to three buttons (Scan Location, Sold, Move Stock) with no separate Add Stock button, a persistent status panel under the buttons, full-text live activity, and Sold/Move that find a product's current location automatically."
 }

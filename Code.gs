@@ -206,16 +206,16 @@ const TEXT_FORMAT_ROW_BUFFER = 5000;
  */
 function setupSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const products = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS);
-  const current = getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS);
-  const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS);
+  const products = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS, true);
+  const current = getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS, true);
+  const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS, true);
 
   formatHeader_(products, PRODUCTS_HEADERS.length);
   formatHeader_(current, CURRENT_HEADERS.length);
 
   // v7 shipping-label tabs — created here too so they're tidy, but the app
   // also creates them on first use, so this step is optional for them.
-  ensureShippingTabs_(ss);
+  ensureShippingTabs_(ss, true);
   formatHeader_(history, HISTORY_HEADERS.length);
 
   // Force the Product Code columns to Plain Text so leading zeros never get
@@ -301,14 +301,35 @@ function setupSheet() {
  * (row 1 is just column titles) and ensures the header reflects the current
  * schema if this script's column layout ever changes again later.
  */
-function getOrCreateSheet_(ss, name, headers) {
+function getOrCreateSheet_(ss, name, headers, forceHeaders) {
+  // SPEED (v9, 2026-12-04): this used to rewrite the header row and freeze
+  // row 1 on EVERY call — i.e. 2 sheet writes per tab on every scan and on
+  // every phone's 6-second activity refresh, all competing with real scans.
+  // Now headers are only written when the tab is first created, or when
+  // setupSheet() asks for it explicitly (forceHeaders = true).
   let sheet = ss.getSheetByName(name);
+  let created = false;
   if (!sheet) {
     sheet = ss.insertSheet(name);
+    created = true;
   }
-  sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-  sheet.setFrozenRows(1);
+  if (created || forceHeaders) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+  }
   return sheet;
+}
+
+/**
+ * SPEED (v9): reads just the first `numCols` columns of a tab, only as far
+ * down as there's data — instead of getDataRange(), which for Products also
+ * pulled in the Total On Hand formula column (forcing Sheets to finish
+ * recalculating every SUMIF before the script could continue).
+ */
+function readCols_(sheet, numCols) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 1) return [];
+  return sheet.getRange(1, 1, lastRow, numCols).getValues();
 }
 
 function formatHeader_(sheet, numCols) {
@@ -443,7 +464,7 @@ function getProductLocations_(e) {
   if (!productCode) return [];
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const current = getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS);
-  const currentData = current.getDataRange().getValues();
+  const currentData = readCols_(current, 4);
   const rows = [];
   for (let i = 1; i < currentData.length; i++) {
     const cellCode = String(currentData[i][0]).trim();
@@ -545,6 +566,9 @@ function doPost(e) {
     if (op === 'moveStock') {
       return handleMoveStock_(body);
     }
+    if (op === 'smartScan') {
+      return handleSmartScan_(body);
+    }
     if (op === 'saveSender') {
       return handleSaveSender_(body);
     }
@@ -574,7 +598,7 @@ function handleAddProduct_(body) {
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const products = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS);
-  const productsData = products.getDataRange().getValues();
+  const productsData = readCols_(products, 3);
   const productCode = getNextProductCode_(productsData);
   const timestamp = body.timestamp ? new Date(body.timestamp) : new Date();
 
@@ -643,7 +667,7 @@ function handleScanEvent_(body) {
   const current = getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS);
   const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS);
 
-  const productsData = products.getDataRange().getValues();
+  const productsData = readCols_(products, 3);
   const product = findProduct_(productsData, productCode);
   if (!product) {
     return jsonOutput_({
@@ -653,7 +677,7 @@ function handleScanEvent_(body) {
     });
   }
 
-  const currentData = current.getDataRange().getValues();
+  const currentData = readCols_(current, 4);
   const existingRow = findCurrentRow_(currentData, productCode, location);
   const previousQuantity = existingRow ? existingRow.quantity : 0;
   const delta = action === 'add' ? quantity : -quantity;
@@ -749,7 +773,7 @@ function handleMoveStock_(body) {
   const current = getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS);
   const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS);
 
-  const productsData = products.getDataRange().getValues();
+  const productsData = readCols_(products, 3);
   const product = findProduct_(productsData, productCode);
   if (!product) {
     return jsonOutput_({
@@ -759,7 +783,7 @@ function handleMoveStock_(body) {
     });
   }
 
-  const currentData = current.getDataRange().getValues();
+  const currentData = readCols_(current, 4);
   const originRow = findCurrentRow_(currentData, productCode, fromLocation);
   const availableAtOrigin = originRow ? originRow.quantity : 0;
   if (availableAtOrigin <= 0) {
@@ -785,7 +809,7 @@ function handleMoveStock_(body) {
   // Re-read Current Locations fresh before touching the destination row —
   // deleteRow() above shifts every row below it up by one, so any rowIndex
   // found before that delete could now point at the wrong row.
-  const currentDataAfterOrigin = current.getDataRange().getValues();
+  const currentDataAfterOrigin = readCols_(current, 4);
   const destRow = findCurrentRow_(currentDataAfterOrigin, productCode, toLocation);
   const previousDestQuantity = destRow ? destRow.quantity : 0;
   const newDestQuantity = previousDestQuantity + movedQuantity;
@@ -809,13 +833,13 @@ function handleMoveStock_(body) {
  * any number of times. Only formats the header on first creation, or when
  * called from setupSheet.
  */
-function ensureShippingTabs_(ss) {
+function ensureShippingTabs_(ss, fromSetup) {
   const isNewSender = !ss.getSheetByName(SENDER_SHEET_NAME);
   const isNewShip = !ss.getSheetByName(SHIPMENTS_SHEET_NAME);
-  const sender = getOrCreateSheet_(ss, SENDER_SHEET_NAME, SENDER_HEADERS);
-  const ship = getOrCreateSheet_(ss, SHIPMENTS_SHEET_NAME, SHIPMENTS_HEADERS);
-  formatHeader_(sender, SENDER_HEADERS.length);
-  formatHeader_(ship, SHIPMENTS_HEADERS.length);
+  const sender = getOrCreateSheet_(ss, SENDER_SHEET_NAME, SENDER_HEADERS, fromSetup);
+  const ship = getOrCreateSheet_(ss, SHIPMENTS_SHEET_NAME, SHIPMENTS_HEADERS, fromSetup);
+  if (isNewSender || fromSetup) formatHeader_(sender, SENDER_HEADERS.length);
+  if (isNewShip || fromSetup) formatHeader_(ship, SHIPMENTS_HEADERS.length);
   if (isNewSender) {
     sender.getRange(2, 5, 1, 2).setNumberFormat('@'); // Zip, Phone as text
     sender.setColumnWidths(1, SENDER_HEADERS.length, 150);
@@ -874,6 +898,87 @@ function handleLogShipment_(body) {
     String(body.labelSize || ''), String(body.printedBy || '')
   ]]);
   return jsonOutput_({ ok: true });
+}
+
+/**
+ * SPEED (v9, 2026-12-04): one round trip for the app's "smart scan" (scan a
+ * product after Scan Location). Before, the phone did a lookup request and
+ * then one moveStock request per shelf the product was on — 2+ trips to
+ * Google of ~1-2 s each. This does the lookup AND any moves in a single
+ * locked request, with exactly the same Sheet results as before:
+ *   - unknown code           → { ok:false, error:'unknown_product' }
+ *   - recorded nowhere       → { ok:true, result:'new' }  (app then asks how
+ *                              many and sends a normal scanEvent Add)
+ *   - only at this location  → { ok:true, result:'here', quantity }  (nothing written)
+ *   - on any other shelf     → moves ALL of it here, logging a Move Out +
+ *                              Move In History pair per source shelf →
+ *                              { ok:true, result:'moved', moved:[{from,quantity}], newQuantity }
+ * Receives { op:'smartScan', productCode, location, scannedBy, timestamp }.
+ */
+function handleSmartScan_(body) {
+  const productCode = String(body.productCode || '').trim();
+  const here = String(body.location || '').trim();
+  const scannedBy = String(body.scannedBy || '').trim();
+  const timestamp = body.timestamp ? new Date(body.timestamp) : new Date();
+  if (!productCode || !here) {
+    return jsonOutput_({ ok: false, error: 'productCode and location are required' });
+  }
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const products = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS);
+  const product = findProduct_(readCols_(products, 3), productCode);
+  if (!product) {
+    return jsonOutput_({
+      ok: false, error: 'unknown_product',
+      message: 'That code isn\'t a registered product yet — add it to the "Products" tab first.'
+    });
+  }
+  const current = getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS);
+  const currentData = readCols_(current, 4);
+  let hereRow = null;
+  const others = []; // { rowIndex, location, quantity }
+  for (let i = 1; i < currentData.length; i++) {
+    if (!codesMatch_(String(currentData[i][0]).trim(), productCode)) continue;
+    const qty = Number(currentData[i][3]) || 0;
+    if (qty <= 0) continue;
+    const loc = String(currentData[i][2] || '').trim();
+    if (loc === here) hereRow = { rowIndex: i + 1, quantity: qty };
+    else others.push({ rowIndex: i + 1, location: loc, quantity: qty });
+  }
+  if (!others.length && !hereRow) {
+    return jsonOutput_({ ok: true, result: 'new', productName: product.name });
+  }
+  if (!others.length) {
+    return jsonOutput_({ ok: true, result: 'here', productName: product.name, quantity: hereRow.quantity });
+  }
+
+  const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS);
+  others.sort(function(a, b){ return b.quantity - a.quantity; });
+  let destQty = hereRow ? hereRow.quantity : 0;
+  const historyRows = [];
+  others.forEach(function(o){
+    historyRows.push([timestamp, productCode, product.name, 'Move Out', o.quantity, o.location, 0, scannedBy]);
+    destQty += o.quantity;
+    historyRows.push([timestamp, productCode, product.name, 'Move In', o.quantity, here, destQty, scannedBy]);
+  });
+
+  // Update/create the destination row FIRST (its row number is still valid),
+  // then delete the emptied source rows from the bottom up so earlier
+  // deletions never shift a row we still need to delete.
+  writeCurrentRow_(current, hereRow, productCode, product.name, here, destQty, scannedBy, timestamp);
+  others.map(function(o){ return o.rowIndex; })
+    .sort(function(a, b){ return b - a; })
+    .forEach(function(r){ current.deleteRow(r); });
+
+  // All History rows in one write instead of one write per row.
+  const startRow = history.getLastRow() + 1;
+  history.getRange(startRow, 2, historyRows.length, 1).setNumberFormat('@');
+  history.getRange(startRow, 1, historyRows.length, 8).setValues(historyRows);
+
+  return jsonOutput_({
+    ok: true, result: 'moved', productName: product.name,
+    moved: others.map(function(o){ return { from: o.location, quantity: o.quantity }; }),
+    newQuantity: destQty
+  });
 }
 
 function jsonOutput_(obj) {
