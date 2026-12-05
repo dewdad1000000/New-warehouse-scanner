@@ -396,6 +396,12 @@ function doGet(e) {
   if (action === 'recentProducts') {
     return jsonOutput_({ ok: true, products: getRecentProducts_(e) });
   }
+  if (action === 'productInfo') {
+    return jsonOutput_(getProductInfo_(e));
+  }
+  if (action === 'pinStatus') {
+    return jsonOutput_({ ok: true, pinSet: !!PropertiesService.getScriptProperties().getProperty(UNDO_PIN_PROP) });
+  }
   if (action === 'productLocations') {
     return jsonOutput_({ ok: true, locations: getProductLocations_(e) });
   }
@@ -570,6 +576,18 @@ function doPost(e) {
     }
     if (op === 'moveStock') {
       return handleMoveStock_(body);
+    }
+    if (op === 'locationScan') {
+      return handleLocationScan_(body);
+    }
+    if (op === 'setPin') {
+      return handleSetPin_(body);
+    }
+    if (op === 'setQuantity') {
+      return handleSetQuantity_(body);
+    }
+    if (op === 'undo') {
+      return handleUndo_(body);
     }
     if (op === 'smartScan') {
       return handleSmartScan_(body);
@@ -1183,6 +1201,260 @@ function archiveHistory_() {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ============================================================
+// UNDO (v12, 2026-12-04)
+// ============================================================
+// Steve wanted the simplest possible way to fix a mistake from the phone:
+// tap a line in Live activity → Undo. History is NEVER rewritten: the
+// original row only gets " (undone)" added to its Action text so everyone
+// can see it was reversed, and the reversal itself is logged as new
+// "Undo ..." rows. Inventory changes go through the same Current Locations
+// logic as normal scans. Only scans from the last UNDO_WINDOW_HOURS can be
+// undone, and a scan can only be undone once.
+const UNDO_WINDOW_HOURS = 24; // (v12 rule — replaced in v13 by the location-scan rule below)
+const LAST_LOCATION_SCAN_PROP = 'LAST_LOCATION_SCAN_AT';
+const UNDO_PIN_PROP = 'UNDO_PIN';
+const UNDONE_SUFFIX = ' (undone)';
+
+/**
+ * Adds `delta` (can be negative) to one product's quantity at one location
+ * in Current Locations — creating, updating, or deleting the row exactly
+ * like a normal scan would. Never goes below 0. Returns the amount actually
+ * applied and the new quantity.
+ */
+function adjustCurrent_(current, productCode, productName, location, delta, scannedBy, timestamp) {
+  const data = readCols_(current, 4);
+  const row = findCurrentRow_(data, productCode, location);
+  const before = row ? row.quantity : 0;
+  const after = Math.max(0, before + delta);
+  if (after > 0) {
+    writeCurrentRow_(current, row, productCode, productName, location, after, scannedBy, timestamp);
+  } else if (row) {
+    current.deleteRow(row.rowIndex);
+  }
+  return { applied: after - before, newQuantity: after };
+}
+
+/**
+ * Receives { op:'undo', productCode, action, location, quantity, timestamp, scannedBy }
+ * describing a Live activity line. Finds that History row (newest match,
+ * same product/action/location/quantity, timestamp within 15 s), and
+ * reverses it:
+ *   Add      → removes those units from that location again
+ *   Remove   → (a Sold) puts those units back at that location
+ *   Move In / Move Out → moves the units back from where they went to
+ *              where they came from (both rows of the pair are marked)
+ */
+function handleUndo_(body) {
+  const productCode = String(body.productCode || '').trim();
+  const action = String(body.action || '').trim().toLowerCase();
+  const location = String(body.location || '').trim();
+  const quantity = Number(body.quantity) || 0;
+  const when = Number(body.timestamp) || 0;
+  const scannedBy = String(body.scannedBy || '').trim();
+  const now = new Date();
+  if (!productCode || !action || !location || !when) {
+    return jsonOutput_({ ok: false, error: 'bad_request', message: 'Could not tell which scan to undo.' });
+  }
+  if (['add', 'remove', 'move in', 'move out'].indexOf(action) === -1) {
+    return jsonOutput_({ ok: false, error: 'not_undoable', message: 'That line can\'t be undone.' });
+  }
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS);
+  const lastRow = history.getLastRow();
+  if (lastRow < 2) return jsonOutput_({ ok: false, error: 'not_found', message: 'Could not find that scan in History.' });
+
+  // Only look at the most recent rows — undo is for recent mistakes.
+  const scan = Math.min(lastRow - 1, 2000);
+  const startRow = lastRow - scan + 1;
+  const rows = history.getRange(startRow, 1, scan, 8).getValues();
+  function ms(v) { return v instanceof Date ? v.getTime() : new Date(v).getTime(); }
+  let idx = -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    const a = String(r[3] || '').trim().toLowerCase();
+    if (a.replace(UNDONE_SUFFIX, '') !== action) continue;
+    if (!codesMatch_(String(r[1]).trim(), productCode)) continue;
+    if (String(r[5] || '').trim() !== location) continue;
+    if (Number(r[4]) !== quantity) continue;
+    if (Math.abs(ms(r[0]) - when) > 15000) continue;
+    idx = i;
+    break;
+  }
+  if (idx === -1) return jsonOutput_({ ok: false, error: 'not_found', message: 'Could not find that scan in History — it may still be saving. Try again in a few seconds.' });
+  const orig = rows[idx];
+  if (String(orig[3]).toLowerCase().indexOf(UNDONE_SUFFIX) !== -1) {
+    return jsonOutput_({ ok: false, error: 'already_undone', message: 'That scan was already undone.' });
+  }
+  // v13 rules (Steve, 2026-12-04): Undo only works until the next
+  // location scan (by anyone). The person who made the scan can undo it
+  // freely; anyone else needs the 4-digit PIN.
+  const lastLoc = Number(PropertiesService.getScriptProperties().getProperty(LAST_LOCATION_SCAN_PROP)) || 0;
+  if (lastLoc && lastLoc > ms(orig[0])) {
+    return jsonOutput_({ ok: false, error: 'window_closed', message: 'Undo is closed for this scan — a new location has been scanned since. Use Fix quantity (needs the PIN) or scan the item again.' });
+  }
+  const madeBy = String(orig[7] || '').trim();
+  if (madeBy.toLowerCase() !== scannedBy.toLowerCase()) {
+    const pinCheck = checkPin_(body.pin);
+    if (!pinCheck.ok) return jsonOutput_(pinCheck);
+  }
+  const productName = String(orig[2] || '');
+  const current = getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS);
+  const newRows = [];
+  const marks = [startRow + idx];
+  let summary = '';
+
+  if (action === 'add' || action === 'remove') {
+    const delta = action === 'add' ? -quantity : quantity;
+    const res = adjustCurrent_(current, productCode, productName, location, delta, scannedBy, now);
+    const label = action === 'add' ? 'Undo Add' : 'Undo Sold';
+    newRows.push([now, productCode, productName, label, Math.abs(res.applied), location, res.newQuantity, scannedBy]);
+    summary = action === 'add'
+      ? ('Undid add: removed ' + Math.abs(res.applied) + ' ' + (productName || productCode) + ' from ' + location + ' — now ' + res.newQuantity + ' there.')
+      : ('Undid sale: put ' + res.applied + ' ' + (productName || productCode) + ' back at ' + location + ' — now ' + res.newQuantity + ' there.');
+  } else {
+    // Find the other half of the move pair (same product, quantity, time).
+    const partnerAction = action === 'move in' ? 'move out' : 'move in';
+    let pIdx = -1;
+    const near = [idx - 1, idx + 1, idx - 2, idx + 2];
+    for (let k = 0; k < near.length; k++) {
+      const j = near[k];
+      if (j < 0 || j >= rows.length) continue;
+      const r = rows[j];
+      if (String(r[3] || '').trim().toLowerCase() !== partnerAction) continue;
+      if (!codesMatch_(String(r[1]).trim(), productCode) || Number(r[4]) !== quantity) continue;
+      if (Math.abs(ms(r[0]) - ms(orig[0])) > 15000) continue;
+      pIdx = j; break;
+    }
+    if (pIdx === -1) return jsonOutput_({ ok: false, error: 'not_found', message: 'Could not find both halves of that move.' });
+    marks.push(startRow + pIdx);
+    const fromLoc = action === 'move out' ? location : String(rows[pIdx][5] || '').trim(); // where it came from
+    const toLoc = action === 'move in' ? location : String(rows[pIdx][5] || '').trim();   // where it went
+    const out = adjustCurrent_(current, productCode, productName, toLoc, -quantity, scannedBy, now);
+    const back = adjustCurrent_(current, productCode, productName, fromLoc, -out.applied, scannedBy, now);
+    newRows.push([now, productCode, productName, 'Undo Move Out', -out.applied, toLoc, out.newQuantity, scannedBy]);
+    newRows.push([now, productCode, productName, 'Undo Move In', back.applied, fromLoc, back.newQuantity, scannedBy]);
+    summary = 'Undid move: ' + back.applied + ' ' + (productName || productCode) + ' moved back from ' + toLoc + ' to ' + fromLoc + '.';
+  }
+
+  marks.forEach(function(r) {
+    const cell = history.getRange(r, 4);
+    cell.setValues([[String(cell.getValues()[0][0]) + UNDONE_SUFFIX]]);
+  });
+  const at = history.getLastRow() + 1;
+  history.getRange(at, 2, newRows.length, 1).setNumberFormat('@');
+  history.getRange(at, 6, newRows.length, 1).setNumberFormat(LOCATION_DISPLAY_FORMAT);
+  history.getRange(at, 1, newRows.length, 8).setValues(newRows);
+  return jsonOutput_({ ok: true, message: summary });
+}
+
+// ============================================================
+// v13 (2026-12-04): PIN, location-scan undo window, product card, Fix quantity
+// ============================================================
+
+/** Phones report every Scan Location here; it closes the Undo window for earlier scans. */
+function handleLocationScan_(body) {
+  const t = Number(body.timestamp) || Date.now();
+  const props = PropertiesService.getScriptProperties();
+  const prev = Number(props.getProperty(LAST_LOCATION_SCAN_PROP)) || 0;
+  if (t > prev) props.setProperty(LAST_LOCATION_SCAN_PROP, String(t));
+  return jsonOutput_({ ok: true });
+}
+
+/** { ok:true } if `pin` matches the saved 4-digit PIN, else an error object. */
+function checkPin_(pin) {
+  const saved = PropertiesService.getScriptProperties().getProperty(UNDO_PIN_PROP);
+  if (!saved) return { ok: false, error: 'no_pin', message: 'No PIN has been set yet — set one in Settings → Undo & Fix PIN.' };
+  if (!pin) return { ok: false, error: 'pin_required', message: 'This needs the 4-digit PIN.' };
+  if (String(pin).trim() !== saved) return { ok: false, error: 'bad_pin', message: 'That PIN is not right.' };
+  return { ok: true };
+}
+
+/**
+ * { op:'setPin', currentPin, newPin }. The first time, no current PIN is
+ * needed. After that, the current PIN is required to change it. If it's
+ * ever forgotten, the Sheet owner runs resetUndoPin() in the Apps Script
+ * editor and sets a new one from the app.
+ */
+function handleSetPin_(body) {
+  const newPin = String(body.newPin || '').trim();
+  if (!/^\d{4}$/.test(newPin)) return jsonOutput_({ ok: false, error: 'bad_format', message: 'The PIN must be exactly 4 digits.' });
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(UNDO_PIN_PROP)) {
+    const c = checkPin_(body.currentPin);
+    if (!c.ok) return jsonOutput_(c.error === 'pin_required' ? { ok: false, error: 'pin_required', message: 'Enter the current PIN to change it.' } : c);
+  }
+  props.setProperty(UNDO_PIN_PROP, newPin);
+  return jsonOutput_({ ok: true, message: 'PIN saved.' });
+}
+
+/** Run by hand in the Apps Script editor if the PIN is forgotten. */
+function resetUndoPin() {
+  PropertiesService.getScriptProperties().deleteProperty(UNDO_PIN_PROP);
+  Logger.log('PIN cleared. Set a new one from the app: Settings → Undo & Fix PIN.');
+}
+
+/**
+ * GET ?action=productInfo&code=P0005 → the product card: name, where it is
+ * now, and its recent History (newest first, up to 40 rows; rows older than
+ * 90 days live in the "Optimus History Archive" spreadsheet).
+ */
+function getProductInfo_(e) {
+  const code = String((e && e.parameter && e.parameter.code) || '').trim();
+  if (!code) return { ok: false, error: 'bad_request', message: 'No product code.' };
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const product = findProduct_(readCols_(getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS), 3), code);
+  if (!product) return { ok: false, error: 'unknown_product', message: code + ' isn\'t a registered product.' };
+  const locations = getProductLocations_({ parameter: { code: code } });
+  const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS);
+  const last = history.getLastRow();
+  const out = [];
+  if (last >= 2) {
+    const n = Math.min(last - 1, 5000);
+    const rows = history.getRange(last - n + 1, 1, n, 8).getValues();
+    for (let i = rows.length - 1; i >= 0 && out.length < 40; i--) {
+      const r = rows[i];
+      if (!codesMatch_(String(r[1]).trim(), code)) continue;
+      out.push({
+        timestamp: r[0] instanceof Date ? r[0].getTime() : r[0],
+        action: String(r[3] || ''), quantity: r[4], location: String(r[5] || ''),
+        newTotal: r[6], scannedBy: String(r[7] || '')
+      });
+    }
+  }
+  return { ok: true, productCode: code, name: product.name, locations: locations, history: out };
+}
+
+/**
+ * { op:'setQuantity', productCode, location, quantity, pin, scannedBy } —
+ * "Fix quantity" on the product card. Always needs the PIN. Sets the count
+ * at one location to exactly `quantity` (0 removes the row) and logs a
+ * "Correction" row in History showing the change (e.g. -1).
+ */
+function handleSetQuantity_(body) {
+  const pinCheck = checkPin_(body.pin);
+  if (!pinCheck.ok) return jsonOutput_(pinCheck);
+  const productCode = String(body.productCode || '').trim();
+  const location = String(body.location || '').trim();
+  const target = Math.floor(Number(body.quantity));
+  const scannedBy = String(body.scannedBy || '').trim();
+  if (!productCode || !location || !Number.isFinite(target) || target < 0) {
+    return jsonOutput_({ ok: false, error: 'bad_request', message: 'Enter a quantity of 0 or more.' });
+  }
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const product = findProduct_(readCols_(getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS), 3), productCode);
+  if (!product) return jsonOutput_({ ok: false, error: 'unknown_product', message: productCode + ' isn\'t a registered product.' });
+  const current = getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS);
+  const row = findCurrentRow_(readCols_(current, 4), productCode, location);
+  const before = row ? row.quantity : 0;
+  if (before === target) return jsonOutput_({ ok: true, message: 'No change — it already says ' + target + '.', newQuantity: target });
+  const now = new Date();
+  const res = adjustCurrent_(current, productCode, product.name, location, target - before, scannedBy, now);
+  const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS);
+  appendHistoryRow_(history, now, productCode, product.name, 'Correction', res.applied, location, res.newQuantity, scannedBy);
+  return jsonOutput_({ ok: true, message: 'Fixed: ' + (product.name || productCode) + ' at ' + location + ' changed from ' + before + ' to ' + res.newQuantity + '.', newQuantity: res.newQuantity });
 }
 
 function jsonOutput_(obj) {

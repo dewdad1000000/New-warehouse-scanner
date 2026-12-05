@@ -1,5 +1,5 @@
 {
-  "version": 11,
+  "version": 13,
   "released": "2026-12-04",
-  "notes": "Google Sheet: locations now show with their L (like \"L R2W\"), the Total On Hand formulas are protected with a warning, and any broken formula is repaired automatically each month. Nothing in the app changes."
+  "notes": "Product card: tap any Live activity line or use Look up to see where a product is, its history, undo, reprint or fix the quantity. Undo works for your own scans until the next location scan; other people's scans and Fix quantity need the 4-digit PIN. Printer connection no longer gets stuck, and leaving the new-product screen keeps the same SKU."
 }

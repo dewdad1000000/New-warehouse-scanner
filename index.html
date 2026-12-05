@@ -379,6 +379,19 @@
   .ship-section{border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;}
   .ship-section summary{font-weight:700;cursor:pointer;}
   .ship-preview{display:block;margin:0 auto;width:160px;height:240px;border:1px solid var(--border);border-radius:6px;background:#fff;}
+  /* v12: tappable activity rows, undone/undo styling, action sheet */
+  .feed-row{cursor:pointer;-webkit-tap-highlight-color:transparent;}
+  .feed-row:active{background:var(--surface-2);}
+  .feed-row.undone .feed-item{text-decoration:line-through;color:var(--text-dim);}
+  .feed-dot.undo{background:#9A948A;}
+  .act-warning{font-size:.85rem;color:var(--bad);font-weight:600;}
+  /* v13: product card lists */
+  #cardWhere .feed-row, #cardHistory .feed-row{cursor:default;}
+  input[type="password"], #cardFixQty{
+    width:100%;background:var(--surface-2);border:1px solid var(--border);
+    color:var(--text);border-radius:10px;padding:11px 12px;font-size:.95rem;font-family:var(--font-body);
+  }
+  #cardHistory .feed-row{padding:8px 10px;}
 </style>
 </head>
 <body>
@@ -425,6 +438,14 @@
       <p class="field-label">Shipping Labels</p>
       <p class="muted small">Make a 4×6 shipping label any time, and edit your From address. A label is also offered automatically after every Sold scan.</p>
       <button id="openShipBtn" class="secondary-btn full" type="button">📦 Make a Shipping Label</button>
+
+      <p class="field-label">Undo &amp; Fix PIN</p>
+      <p class="muted small">A 4-digit PIN for undoing someone else's scan and for "Fix quantity." People can always undo their own scan until the next location scan without it.</p>
+      <div class="ship-grid">
+        <input id="pinCurrent" type="password" inputmode="numeric" maxlength="4" placeholder="Current PIN (if one is set)" autocomplete="off">
+        <input id="pinNew" type="password" inputmode="numeric" maxlength="4" placeholder="New 4-digit PIN" autocomplete="off">
+      </div>
+      <button id="pinSaveBtn" class="secondary-btn full" type="button">Save PIN</button>
 
       <p class="field-label">Label Printer</p>
       <p class="muted small">Prints the SKU code + QR code straight to your Polono P31S over Bluetooth, laid out like your sample label. Works in Chrome on Android — connect once on each phone and it's remembered after that.</p>
@@ -553,6 +574,45 @@
     </div>
   </div>
 
+  <!-- v12: tap a Live activity line (or a Recently added product) → Undo / Reprint. -->
+  <div id="actOverlay" class="overlay" hidden>
+    <div class="overlay-card">
+      <div class="overlay-head">
+        <div>
+          <p class="eyebrow" id="actEyebrow">Scan</p>
+          <h2 id="actTitle"></h2>
+        </div>
+        <button class="icon-btn" id="actCloseBtn" aria-label="Close">✕</button>
+      </div>
+      <p class="muted small" id="actDetail"></p>
+      <button id="actUndoBtn" class="secondary-btn full" type="button">↩ Undo this scan</button>
+      <div id="actConfirmWrap" hidden>
+        <p class="act-warning" id="actConfirmText"></p>
+        <input id="actPin" type="password" inputmode="numeric" maxlength="4" placeholder="4-digit PIN" autocomplete="off" hidden>
+        <button id="actConfirmBtn" class="primary-btn full" type="button">Yes, undo it</button>
+      </div>
+      <p class="muted small" id="actUndoNote" hidden></p>
+      <button id="actPrintBtn" class="secondary-btn full" type="button">🖶 Reprint label</button>
+
+      <p class="field-label">Where it is now</p>
+      <ul id="cardWhere" class="feed-list"></ul>
+      <button id="cardFixBtn" class="secondary-btn full" type="button">✏️ Fix quantity (PIN)</button>
+      <div id="cardFixWrap" class="ship-section" hidden>
+        <select id="cardFixLoc" style="width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);font-size:.95rem;"></select>
+        <div class="ship-grid">
+          <input id="cardFixQty" type="number" inputmode="numeric" min="0" placeholder="Correct quantity">
+          <input id="cardFixPin" type="password" inputmode="numeric" maxlength="4" placeholder="4-digit PIN" autocomplete="off">
+        </div>
+        <button id="cardFixSave" class="primary-btn full" type="button">Save correction</button>
+      </div>
+
+      <p class="field-label">History</p>
+      <ul id="cardHistory" class="feed-list"></ul>
+      <p class="muted small" id="cardHistoryNote"></p>
+      <button id="actCancelBtn" class="secondary-btn full" type="button">Close</button>
+    </div>
+  </div>
+
   <div id="moveLocationOverlay" class="overlay" hidden>
     <div class="overlay-card">
       <p class="eyebrow" id="locPickerEyebrow">Sold</p>
@@ -627,6 +687,8 @@
         <h2>Live activity</h2>
         <span class="muted small" id="feedMeta"></span>
       </div>
+      <button id="lookupBtn" class="secondary-btn full" type="button" style="margin-bottom:10px;">🔍 Look up a product (scan its label)</button>
+      <p class="muted small" style="margin:-4px 0 10px;">Tap any line below to see that product, undo the scan, or reprint its label.</p>
       <ul id="feedList" class="feed-list"></ul>
       <p id="feedEmpty" class="muted small feed-empty">Scans will show up here the moment they happen — on this phone and every other one connected to this app.</p>
     </section>
@@ -676,7 +738,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 11;
+  var APP_VERSION = 13;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -747,7 +809,10 @@
    'openShipBtn','shipOverlay','shipTitle','shipCloseBtn','shipSaleInfo','shipSku',
    'toName','toAddress','toCity','toState','toZip','toPhone',
    'fromDetails','fromSummary','fromName','fromAddress','fromCity','fromState','fromZip','fromPhone','saveFromBtn',
-   'shipPreview','shipSendBtn','shipSaveImgBtn','shipSkipBtn'
+   'shipPreview','shipSendBtn','shipSaveImgBtn','shipSkipBtn',
+   'actOverlay','actEyebrow','actTitle','actCloseBtn','actDetail','actUndoBtn','actConfirmWrap','actConfirmText','actConfirmBtn','actUndoNote','actPrintBtn','actCancelBtn',
+   'actPin','cardWhere','cardFixBtn','cardFixWrap','cardFixLoc','cardFixQty','cardFixPin','cardFixSave','cardHistory','cardHistoryNote',
+   'lookupBtn','pinCurrent','pinNew','pinSaveBtn'
   ].forEach(function(id){ el[id] = document.getElementById(id); });
 
   el.versionTag.textContent = 'v' + APP_VERSION;
@@ -789,6 +854,10 @@
       .catch(function(){ lastSaveMs = null; return { ok: false, error: 'network', message: 'Could not reach your Google Sheet — check your connection and try scanning that code again.' }; })
       .then(function(r){ savesInFlight = Math.max(0, savesInFlight - 1); return r; });
   }
+
+  // v12: show locations with their "L" (like the Sheet and the printed
+  // labels) everywhere the app DISPLAYS one. Stored/sent values stay bare.
+  function L(x){ return x ? ('L ' + x) : x; }
 
   function setScanStatus(msg, kind){
     if (kind === 'ok' && lastSaveMs !== null) msg += '  (saved in ' + (lastSaveMs / 1000).toFixed(1) + 's)';
@@ -837,10 +906,10 @@
     if (activeLocation) {
       el.locationBanner.classList.remove('is-empty');
       el.locationLabel.textContent = 'Scanning into';
-      el.locationCode.textContent = activeLocation;
+      el.locationCode.textContent = L(activeLocation);
       el.scanSoldBtn.disabled = false;
       el.keepScanningWrap.hidden = false;
-      el.keepScanningLabel.textContent = 'Keep Scanning into ' + activeLocation;
+      el.keepScanningLabel.textContent = 'Keep Scanning into ' + L(activeLocation);
     } else {
       el.locationBanner.classList.add('is-empty');
       el.locationLabel.textContent = 'No location set';
@@ -856,7 +925,7 @@
       if (sessionAdded > 0) parts.push(sessionAdded + ' added');
       if (sessionRemoved > 0) parts.push(sessionRemoved + ' removed');
       el.sessionCount.hidden = false;
-      el.sessionCount.textContent = parts.join(' · ') + ' at ' + activeLocation + ' this session';
+      el.sessionCount.textContent = parts.join(' · ') + ' at ' + L(activeLocation) + ' this session';
     } else {
       el.sessionCount.hidden = true;
     }
@@ -1042,7 +1111,8 @@
           '<div class="feed-sub"></div>' +
         '</span>';
       li.querySelector('.feed-item').textContent = p.productCode;
-      li.querySelector('.feed-sub').textContent = p.name;
+      li.querySelector('.feed-sub').textContent = p.name + ' · tap to reprint label';
+      li.addEventListener('click', function(){ openActionSheet({ productCode: p.productCode, productName: p.name, reprintOnly: true }); });
       el.productRecentList.appendChild(li);
     });
   }
@@ -1064,8 +1134,27 @@
     setTimeout(function(){ try { el.productNameInput.focus(); } catch(e){} }, 30);
   }
 
+  // v13: leaving this screen (e.g. to connect or switch on the printer)
+  // no longer loses the new SKU — reopening Add New Product within 30
+  // minutes shows the last one again, ready to print or place. "Add
+  // Another" starts a fresh one.
+  var lastNewProduct = null;
+  try { lastNewProduct = JSON.parse(localStorage.getItem('wh_last_new_product') || 'null'); } catch(e) {}
+  function showProductResult(code, name){
+    el.productResultCode.textContent = code;
+    el.productResultName.textContent = name;
+    el.productResultQr.src = qrImageUrl(code);
+    el.productFormView.hidden = true;
+    el.productResultView.hidden = false;
+    el.productPlaceBtn.textContent = activeLocation ? ('📍 Scan It Into ' + L(activeLocation)) : '📍 Scan It Into a Location';
+    el.productOtherLocBtn.hidden = !activeLocation;
+  }
   function openProductOverlay(){
-    showProductForm();
+    if (lastNewProduct && Date.now() - lastNewProduct.at < 30 * 60 * 1000) {
+      showProductResult(lastNewProduct.code, lastNewProduct.name);
+    } else {
+      showProductForm();
+    }
     loadRecentProducts();
     el.productOverlay.hidden = false;
   }
@@ -1089,15 +1178,11 @@
         el.productGenerateBtn.disabled = false;
         el.productGenerateBtn.textContent = 'Generate Code & Register';
         if (resp && resp.ok) {
-          el.productResultCode.textContent = resp.productCode;
-          el.productResultName.textContent = resp.name;
-          el.productResultQr.src = qrImageUrl(resp.productCode);
-          el.productFormView.hidden = true;
-          el.productResultView.hidden = false;
+          lastNewProduct = { code: resp.productCode, name: resp.name, at: Date.now() };
+          try { localStorage.setItem('wh_last_new_product', JSON.stringify(lastNewProduct)); } catch(e) {}
           // v6: if a shelf is already set, offer to stage the new product
           // right there (scan its new label to place it) — or pick another.
-          el.productPlaceBtn.textContent = activeLocation ? ('📍 Scan It Into ' + activeLocation) : '📍 Scan It Into a Location';
-          el.productOtherLocBtn.hidden = !activeLocation;
+          showProductResult(resp.productCode, resp.name);
           loadRecentProducts();
           toast('Registered ' + resp.productCode);
         } else {
@@ -1111,14 +1196,18 @@
       });
   });
 
-  el.productAddAnotherBtn.addEventListener('click', showProductForm);
+  el.productAddAnotherBtn.addEventListener('click', function(){
+    lastNewProduct = null;
+    try { localStorage.removeItem('wh_last_new_product'); } catch(e) {}
+    showProductForm();
+  });
   el.productDoneBtn.addEventListener('click', function(){ el.productOverlay.hidden = true; });
   el.productPlaceBtn.addEventListener('click', function(){
     el.productOverlay.hidden = true;
     el.settingsOverlay.hidden = true;
     ensureAudio();
     if (activeLocation) {
-      setScanStatus('Scanning into ' + activeLocation + ' — scan the new product\'s label to place it.');
+      setScanStatus('Scanning into ' + L(activeLocation) + ' — scan the new product\'s label to place it.');
       startScan('add');
     } else {
       startScan('location');
@@ -1222,11 +1311,12 @@
     }).then(function(device){
       printerDevice = device;
       device.addEventListener('gattserverdisconnected', onPrinterDisconnected);
-      return device.gatt.connect();
+      setPrinterStatus('Connecting…', '');
+      return withTimeout(device.gatt.connect(), 10000);
     }).then(function(server){
-      return server.getPrimaryService(PRINTER_SERVICE_UUID);
+      return withTimeout(server.getPrimaryService(PRINTER_SERVICE_UUID), 5000);
     }).then(function(service){
-      return service.getCharacteristic(PRINTER_WRITE_CHAR_UUID);
+      return withTimeout(service.getCharacteristic(PRINTER_WRITE_CHAR_UUID), 5000);
     }).then(function(ch){
       printerCharacteristic = ch;
       setPrinterStatus('Printer connected.', 'good');
@@ -1236,7 +1326,9 @@
       if (err && err.name === 'NotFoundError') {
         setPrinterStatus('No printer selected.', '');
       } else {
-        setPrinterStatus('Could not connect to the printer — make sure it\'s turned on and nearby.', 'warn');
+        try { if (printerDevice) printerDevice.gatt.disconnect(); } catch(e) {}
+        printerDevice = null;
+        setPrinterStatus(PRINTER_HELP, 'warn');
       }
       throw err;
     });
@@ -1246,15 +1338,36 @@
   // connection when possible and only showing the device picker (which
   // needs a fresh tap) the very first time, or once the remembered device
   // is gone for good.
+  // v13: a Bluetooth connect can hang forever when the printer is off, or
+  // fail when another app (e.g. the Polono app) is holding the printer.
+  // Every step now gives up after a few seconds with a clear message, and a
+  // failed remembered printer is forgotten so the NEXT tap shows the
+  // printer list again instead of failing the same way every time. (The
+  // list itself can only open from a fresh tap — a phone rule.)
+  function withTimeout(promise, ms){
+    return new Promise(function(resolve, reject){
+      var t = setTimeout(function(){ var e = new Error('timeout'); e.name = 'TimeoutError'; reject(e); }, ms);
+      promise.then(function(v){ clearTimeout(t); resolve(v); }, function(e){ clearTimeout(t); reject(e); });
+    });
+  }
+  var PRINTER_HELP = 'Could not reach the printer. Check: (1) it is turned ON, (2) the Polono app is closed — the printer can only talk to one app at a time, (3) it is close to the phone. Then tap Print again.';
   function ensurePrinterConnected(){
     if (printerCharacteristic && printerDevice && printerDevice.gatt.connected) {
       return Promise.resolve(printerCharacteristic);
     }
     if (printerDevice) {
-      return printerDevice.gatt.connect()
-        .then(function(server){ return server.getPrimaryService(PRINTER_SERVICE_UUID); })
-        .then(function(service){ return service.getCharacteristic(PRINTER_WRITE_CHAR_UUID); })
-        .then(function(ch){ printerCharacteristic = ch; return ch; });
+      var dev = printerDevice;
+      return withTimeout(dev.gatt.connect(), 8000)
+        .then(function(server){ return withTimeout(server.getPrimaryService(PRINTER_SERVICE_UUID), 5000); })
+        .then(function(service){ return withTimeout(service.getCharacteristic(PRINTER_WRITE_CHAR_UUID), 5000); })
+        .then(function(ch){ printerCharacteristic = ch; setPrinterStatus('Printer connected.', 'good'); return ch; })
+        .catch(function(err){
+          try { dev.gatt.disconnect(); } catch(e) {}
+          printerDevice = null;
+          printerCharacteristic = null;
+          var e2 = new Error('printer_unreachable'); e2.name = 'PrinterUnreachable';
+          throw e2;
+        });
     }
     return connectPrinter();
   }
@@ -1380,6 +1493,16 @@
     return out;
   }
 
+  // Longer-lived than a toast, so there's time to read the checklist.
+  function printerNotice(msg){
+    var t = document.createElement('div');
+    t.className = 'toast';
+    t.style.borderRadius = '14px'; t.style.maxWidth = '92vw'; t.style.whiteSpace = 'normal'; t.style.textAlign = 'left';
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(function(){ t.remove(); }, 9000);
+  }
+
   function printToLabelPrinter(code){
     if (!webBluetoothSupported()) {
       toast('This browser can\'t print directly — open this app in Chrome on an Android phone.');
@@ -1397,7 +1520,8 @@
       toast('Sent ' + code + ' to the printer.');
     }).catch(function(err){
       if (!(err && err.name === 'NotFoundError')) {
-        toast('Could not print that label — check the printer is on and nearby, then try again.');
+        setPrinterStatus(PRINTER_HELP, 'warn');
+        printerNotice(PRINTER_HELP);
       }
     });
   }
@@ -1495,15 +1619,23 @@
       // Move Out / Move In are logged as two History rows (see Code.gs), not
       // a boolean add/remove — give them their own dot color and wording so
       // they don't show up looking like an unrelated Add or Remove.
-      var isMoveOut = evt.action === 'move out';
-      var isMoveIn = evt.action === 'move in';
-      var isAdd = evt.action === 'add';
-      var dotClass = (isMoveOut || isMoveIn) ? 'move' : (isAdd ? 'add' : 'remove');
-      var sign = (isAdd || isMoveIn) ? '+' : '−';
+      // v12: "(undone)" rows are shown struck through; "undo ..." rows are
+      // the reversals themselves (grey dot). Every row can be tapped.
+      var undone = evt.action.indexOf('(undone)') !== -1;
+      var baseAction = evt.action.replace(' (undone)', '');
+      var isUndoRow = baseAction.indexOf('undo') === 0;
+      var isMoveOut = baseAction === 'move out';
+      var isMoveIn = baseAction === 'move in';
+      var isAdd = baseAction === 'add';
+      var dotClass = isUndoRow ? 'undo' : ((isMoveOut || isMoveIn) ? 'move' : (isAdd ? 'add' : 'remove'));
+      var sign = isUndoRow ? '' : ((isAdd || isMoveIn) ? '+' : '−');
       var subText;
-      if (isMoveOut) { subText = 'Moved from ' + evt.location + ' · ' + evt.scannedBy; }
-      else if (isMoveIn) { subText = 'Moved to ' + evt.location + ' · ' + evt.scannedBy; }
-      else { subText = (isAdd ? 'Added to ' : 'Removed from ') + evt.location + ' · ' + evt.scannedBy; }
+      if (isUndoRow) { subText = 'Undo at ' + L(evt.location) + ' · ' + evt.scannedBy; }
+      else if (isMoveOut) { subText = 'Moved from ' + L(evt.location) + ' · ' + evt.scannedBy; }
+      else if (isMoveIn) { subText = 'Moved to ' + L(evt.location) + ' · ' + evt.scannedBy; }
+      else { subText = (isAdd ? 'Added to ' : 'Removed from ') + L(evt.location) + ' · ' + evt.scannedBy; }
+      if (undone) { li.className += ' undone'; subText += ' · undone'; }
+      li.addEventListener('click', function(){ openActionSheet(evt); });
       li.innerHTML =
         '<span class="feed-dot ' + dotClass + '"></span>' +
         '<span class="feed-main">' +
@@ -1511,7 +1643,7 @@
           '<div class="feed-sub"></div>' +
         '</span>' +
         '<span class="feed-time"></span>';
-      li.querySelector('.feed-item').textContent = sign + evt.quantity + ' ' + (evt.productName || evt.productCode);
+      li.querySelector('.feed-item').textContent = (isUndoRow ? 'Undo: ' : sign + evt.quantity + ' ') + (evt.productName || evt.productCode);
       li.querySelector('.feed-sub').textContent = subText;
       li.querySelector('.feed-time').textContent = relTime(evt.timestamp);
       el.feedList.appendChild(li);
@@ -1722,7 +1854,7 @@
       el.vfLocationName.textContent = 'scan the product';
     } else {
       el.vfLocationLabel.textContent = 'Scanning into';
-      el.vfLocationName.textContent = activeLocation || '—';
+      el.vfLocationName.textContent = L(activeLocation) || '—';
     }
     if (currentMode === 'add' && sessionAdded > 0) {
       el.vfCountBadge.hidden = false;
@@ -1789,8 +1921,9 @@
   function scanCaptionFor(mode){
     switch (mode) {
       case 'location': return 'Point at the location QR code';
-      case 'add': return 'Scanning into ' + activeLocation + ' — new items get added, items from other shelves get moved here.';
+      case 'add': return 'Scanning into ' + L(activeLocation) + ' — new items get added, items from other shelves get moved here.';
       case 'sold': return 'Marking stock sold — point at a product QR code.';
+      case 'lookup': return 'Look up — point at a product\'s QR code.';
       default: return '';
     }
   }
@@ -1888,7 +2021,7 @@
     if (mode === 'sold') {
       el.qtyLocationName.textContent = 'selling from ' + resolvedLocation + (typeof availableQty === 'number' ? ' (' + availableQty + ' on hand)' : '');
     } else {
-      el.qtyLocationName.textContent = activeLocation;
+      el.qtyLocationName.textContent = L(activeLocation);
     }
     el.qtyInput.value = '1';
     el.qtyInput.max = (mode === 'sold' && typeof availableQty === 'number') ? String(availableQty) : '';
@@ -1960,9 +2093,9 @@
           scannedBy: scannerName || 'Unknown', timestamp: Date.now()
         });
         if (mode === 'add') {
-          setScanStatus('Added ' + n + ' ' + label + ' — now ' + resp.newQuantity + ' at ' + loc + '.', 'ok');
+          setScanStatus('Added ' + n + ' ' + label + ' — now ' + resp.newQuantity + ' at ' + L(loc) + '.', 'ok');
         } else {
-          setScanStatus('Sold ' + n + ' ' + label + ' from ' + loc + ' — ' +
+          setScanStatus('Sold ' + n + ' ' + label + ' from ' + L(loc) + ' — ' +
             (resp.newQuantity > 0 ? resp.newQuantity + ' left there.' : 'none left there.'), 'ok');
           openShipOverlay({ productCode: productCode, productName: resp.productName || '', quantity: n, soldFrom: loc, resumeMode: 'sold' });
         }
@@ -1997,7 +2130,11 @@
       flashOk();
       playBeep();
       renderLocation();
-      setScanStatus('Location set to ' + activeLocation + '. Scan products — new ones get added here, ones from other shelves get moved here.', 'ok');
+      if (config.webAppUrl) {
+        fetch(config.webAppUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ op: 'locationScan', location: activeLocation, scannedBy: scannerName || 'Unknown', timestamp: Date.now() }) }).catch(function(){});
+      }
+      setScanStatus('Location set to ' + L(activeLocation) + '. Scan products — new ones get added here, ones from other shelves get moved here.', 'ok');
       // Scan Location is the only thing that ever changes the active
       // location (2026-11-26, per Steve) — there's no separate Add Stock
       // button any more, so capturing the location rolls straight into
@@ -2018,6 +2155,15 @@
       // v5: look the product up first, then add / move / confirm — see
       // beginSmartScan below.
       beginSmartScan(text);
+    } else if (currentMode === 'lookup') {
+      if (isLocationCode(text)) {
+        vibrate([40, 70, 40]); flashBad(); playErrorBeep();
+        restartScan('lookup', '⚠ That\'s a location — scan a product label to look it up.');
+        return;
+      }
+      vibrate(40); flashOk(); playBeep();
+      stopScan();
+      openActionSheet({ productCode: text, productName: '', reprintOnly: true });
     } else if (currentMode === 'sold') {
       if (isLocationCode(text)) {
         vibrate([40, 70, 40]);
@@ -2048,7 +2194,7 @@
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'secondary-btn full move-location-btn';
-      btn.textContent = loc.location + ' — ' + loc.quantity + ' on hand';
+      btn.textContent = L(loc.location) + ' — ' + loc.quantity + ' on hand';
       btn.addEventListener('click', function(){
         closeLocationPicker();
         onPick(loc);
@@ -2116,7 +2262,7 @@
         } else if (resp.result === 'here') {
           lastSaveMs = null;
           playBeep();
-          setScanStatus('✓ ' + productCode + ' is already at ' + here + ' (' + resp.quantity + ' on hand) — nothing changed.', 'ok');
+          setScanStatus('✓ ' + productCode + ' is already at ' + L(here) + ' (' + resp.quantity + ' on hand) — nothing changed.', 'ok');
           restartScan('add', scanCaptionFor('add'));
         } else {
           var label = resp.productName || productCode;
@@ -2129,8 +2275,8 @@
           flashOk();
           vibrate(60);
           playBeep();
-          var fromText = moved.map(function(m){ return m.from + ' (' + m.quantity + ')'; }).join(', ');
-          setScanStatus('Moved ' + label + ' to ' + here + ' from ' + fromText + ' — now ' + resp.newQuantity + ' here.', 'ok');
+          var fromText = moved.map(function(m){ return L(m.from) + ' (' + m.quantity + ')'; }).join(', ');
+          setScanStatus('Moved ' + label + ' to ' + L(here) + ' from ' + fromText + ' — now ' + resp.newQuantity + ' here.', 'ok');
           restartScan('add', scanCaptionFor('add'));
         }
       });
@@ -2157,7 +2303,7 @@
         openQuantityPrompt('add', productCode);
       } else if (!others.length) {
         playBeep();
-        setScanStatus('✓ ' + productCode + ' is already at ' + here + ' (' + hereRow.quantity + ' on hand) — nothing changed.', 'ok');
+        setScanStatus('✓ ' + productCode + ' is already at ' + L(here) + ' (' + hereRow.quantity + ' on hand) — nothing changed.', 'ok');
         restartScan('add', scanCaptionFor('add'));
       } else {
         others.sort(function(a, b){ return b.quantity - a.quantity; });
@@ -2206,8 +2352,8 @@
         flashOk();
         vibrate(60);
         playBeep();
-        var fromText = done.map(function(d){ return d.from + ' (' + d.qty + ')'; }).join(', ');
-        var msg = 'Moved ' + label + ' to ' + here + ' from ' + fromText +
+        var fromText = done.map(function(d){ return L(d.from) + ' (' + d.qty + ')'; }).join(', ');
+        var msg = 'Moved ' + label + ' to ' + L(here) + ' from ' + fromText +
           (finalQty !== null ? ' — now ' + finalQty + ' here.' : '.');
         if (failMsg) msg += ' ⚠ Not everything moved: ' + failMsg;
         setScanStatus(msg, failMsg ? 'error' : 'ok');
@@ -2262,9 +2408,10 @@
   el.keepScanningBtn.addEventListener('click', function(){
     if (!activeLocation) return;
     ensureAudio();
-    setScanStatus('Scanning into ' + activeLocation + '. Tap Scan Location to change it.');
+    setScanStatus('Scanning into ' + L(activeLocation) + '. Tap Scan Location to change it.');
     startScan('add');
   });
+  el.lookupBtn.addEventListener('click', function(){ ensureAudio(); startScan('lookup'); });
   el.cancelScanBtn.addEventListener('click', stopScan);
   el.switchCameraBtn.addEventListener('click', function(){
     if (!availableCameras.length) return;
@@ -2449,7 +2596,7 @@
     shipLogged = false;
     if (shipCtx && shipCtx.productCode) {
       el.shipTitle.textContent = 'Print a shipping label?';
-      el.shipSaleInfo.textContent = 'Sold ' + shipCtx.quantity + ' ' + (shipCtx.productName || shipCtx.productCode) + ' (' + shipCtx.productCode + ') from ' + shipCtx.soldFrom + '.';
+      el.shipSaleInfo.textContent = 'Sold ' + shipCtx.quantity + ' ' + (shipCtx.productName || shipCtx.productCode) + ' (' + shipCtx.productCode + ') from ' + L(shipCtx.soldFrom) + '.';
       el.shipSkipBtn.textContent = 'Skip — no label';
     } else {
       el.shipTitle.textContent = 'Make a shipping label';
@@ -2564,11 +2711,215 @@
   el.shipCloseBtn.addEventListener('click', closeShipOverlay);
   el.openShipBtn.addEventListener('click', function(){ openShipOverlay(null); });
 
+
+  // ---------- Undo & Fix PIN (v13) ----------
+  el.pinSaveBtn.addEventListener('click', function(){
+    var np = el.pinNew.value.trim();
+    if (!/^\d{4}$/.test(np)) { toast('The new PIN must be exactly 4 digits.'); return; }
+    el.pinSaveBtn.disabled = true; el.pinSaveBtn.textContent = 'Saving…';
+    timedPost({ op: 'setPin', currentPin: el.pinCurrent.value.trim(), newPin: np }).then(function(r){
+      el.pinSaveBtn.disabled = false; el.pinSaveBtn.textContent = 'Save PIN';
+      toast((r && r.message) || (r && r.ok ? 'PIN saved.' : 'Could not save the PIN.'));
+      if (r && r.ok) { el.pinCurrent.value = ''; el.pinNew.value = ''; }
+    });
+  });
+
+  // ---------- Undo / Reprint action sheet (v12, 2026-12-04) ----------
+  // Steve: "keep this as simple as possible." Tap any Live activity line:
+  // Undo (last 24 h, asks to confirm) and Reprint label. Tap a Recently
+  // added product: Reprint label. Undo never edits History — Code.gs marks
+  // the original line "(undone)" and logs the reversal as new rows.
+  var UNDO_WINDOW_MS = 24 * 3600 * 1000;
+  var actEvt = null;
+
+  function describeEvt(evt){
+    var a = String(evt.action || '').replace(' (undone)', '');
+    var name = evt.productName || evt.productCode;
+    if (a === 'add') return 'Added ' + evt.quantity + ' to ' + L(evt.location);
+    if (a === 'remove') return 'Sold / removed ' + evt.quantity + ' from ' + L(evt.location);
+    if (a === 'move in') return 'Moved ' + evt.quantity + ' to ' + L(evt.location);
+    if (a === 'move out') return 'Moved ' + evt.quantity + ' away from ' + L(evt.location);
+    return name;
+  }
+
+  function undoBlockReason(evt){
+    var a = String(evt.action || '');
+    if (a.indexOf('(undone)') !== -1) return 'This scan was already undone.';
+    if (a.indexOf('undo') === 0) return 'This line is itself an undo — scan the item again if needed.';
+    if (['add', 'remove', 'move in', 'move out'].indexOf(a) === -1) return 'This line can\'t be undone.';
+    // v13: the 24-hour limit is gone — Undo now closes at the next location
+    // scan (checked by the Sheet, since another phone may have scanned one).
+    return '';
+  }
+
+  function openActionSheet(evt){
+    // This phone's own just-saved Sold events are recorded as 'sold'; the
+    // Sheet logs them as 'Remove' — use the Sheet's name for undo.
+    if (evt.action === 'sold') evt.action = 'remove';
+    actEvt = evt;
+    el.actEyebrow.textContent = evt.reprintOnly ? 'Product' : 'Scan · ' + (evt.scannedBy || '') + ' · ' + relTime(evt.timestamp);
+    el.actTitle.textContent = (evt.productName || evt.productCode);
+    el.actDetail.textContent = evt.reprintOnly ? ('SKU ' + evt.productCode) : ('SKU ' + evt.productCode + ' — ' + describeEvt(evt));
+    el.actConfirmWrap.hidden = true;
+    var reason = evt.reprintOnly ? '' : undoBlockReason(evt);
+    el.actUndoBtn.hidden = !!evt.reprintOnly || !!reason;
+    el.actUndoBtn.disabled = false;
+    el.actUndoNote.hidden = !reason;
+    el.actUndoNote.textContent = reason;
+    el.actPin.value = '';
+    el.cardFixWrap.hidden = true;
+    el.actOverlay.hidden = false;
+    loadProductCard(evt.productCode);
+  }
+
+  // ---------- product card (v13) ----------
+  // Where the product is now + its History (newest first), from the Sheet.
+  var cardLocations = [];
+  function histLabel(h){
+    var a = String(h.action || '');
+    var q = h.quantity;
+    var loc = L(h.location);
+    var low = a.toLowerCase();
+    if (low.indexOf('undo') === 0) return a + ' · ' + loc;
+    if (low.indexOf('correction') === 0) return 'Correction (' + (q > 0 ? '+' : '') + q + ') · ' + loc + ' → ' + h.newTotal;
+    if (low.indexOf('move in') === 0) return 'Moved in ' + q + ' · ' + loc + (low.indexOf('undone') !== -1 ? ' (undone)' : '');
+    if (low.indexOf('move out') === 0) return 'Moved out ' + q + ' · ' + loc + (low.indexOf('undone') !== -1 ? ' (undone)' : '');
+    if (low.indexOf('add') === 0) return 'Added ' + q + ' · ' + loc + (low.indexOf('undone') !== -1 ? ' (undone)' : '');
+    if (low.indexOf('remove') === 0) return 'Sold ' + q + ' · ' + loc + (low.indexOf('undone') !== -1 ? ' (undone)' : '');
+    return a + ' ' + q + ' · ' + loc;
+  }
+  function cardRow(main, sub){
+    var li = document.createElement('li');
+    li.className = 'feed-row';
+    li.innerHTML = '<span class="feed-main"><div class="feed-item"></div><div class="feed-sub"></div></span>';
+    li.querySelector('.feed-item').textContent = main;
+    li.querySelector('.feed-sub').textContent = sub || '';
+    return li;
+  }
+  function loadProductCard(code){
+    cardLocations = [];
+    el.cardWhere.innerHTML = '';
+    el.cardHistory.innerHTML = '';
+    el.cardWhere.appendChild(cardRow('Loading…', ''));
+    el.cardHistoryNote.textContent = '';
+    el.cardFixBtn.hidden = true;
+    if (!config.webAppUrl) return;
+    var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
+    fetch(config.webAppUrl + sep + 'action=productInfo&code=' + encodeURIComponent(code))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!actEvt || actEvt.productCode !== code) return; // card was closed / changed
+        el.cardWhere.innerHTML = '';
+        if (!d || !d.ok) { el.cardWhere.appendChild(cardRow((d && d.message) || 'Could not load this product.', '')); return; }
+        el.actTitle.textContent = d.name || code;
+        cardLocations = d.locations || [];
+        if (!cardLocations.length) el.cardWhere.appendChild(cardRow('Not on any shelf right now', ''));
+        cardLocations.forEach(function(l){ el.cardWhere.appendChild(cardRow(L(l.location), l.quantity + ' on hand')); });
+        el.cardFixBtn.hidden = false;
+        (d.history || []).forEach(function(h){
+          el.cardHistory.appendChild(cardRow(histLabel(h), relTime(Number(h.timestamp)) + ' · ' + (h.scannedBy || '')));
+        });
+        el.cardHistoryNote.textContent = (d.history && d.history.length)
+          ? 'Showing the latest ' + d.history.length + '. Anything older than 90 days is in the "Optimus History Archive" sheet.'
+          : 'No history yet.';
+      })
+      .catch(function(){ el.cardWhere.innerHTML = ''; el.cardWhere.appendChild(cardRow('Could not load — check your connection.', '')); });
+  }
+
+  el.cardFixBtn.addEventListener('click', function(){
+    el.cardFixLoc.innerHTML = '';
+    var locs = cardLocations.slice();
+    if (activeLocation && !locs.some(function(l){ return l.location === activeLocation; })) locs.push({ location: activeLocation, quantity: 0 });
+    locs.forEach(function(l){
+      var o = document.createElement('option');
+      o.value = l.location; o.textContent = L(l.location) + ' (now ' + l.quantity + ')';
+      el.cardFixLoc.appendChild(o);
+    });
+    el.cardFixQty.value = '';
+    el.cardFixPin.value = '';
+    el.cardFixWrap.hidden = !locs.length;
+    if (!locs.length) toast('Not on any shelf — scan a location first, then fix it there.');
+  });
+
+  el.cardFixSave.addEventListener('click', function(){
+    if (!actEvt) return;
+    var qty = parseInt(el.cardFixQty.value, 10);
+    if (!Number.isFinite(qty) || qty < 0) { toast('Enter the correct quantity (0 or more).'); return; }
+    var code = actEvt.productCode;
+    el.cardFixSave.disabled = true; el.cardFixSave.textContent = 'Saving…';
+    timedPost({ op: 'setQuantity', productCode: code, location: el.cardFixLoc.value, quantity: qty,
+      pin: el.cardFixPin.value.trim(), scannedBy: scannerName || 'Unknown' })
+      .then(function(r){
+        el.cardFixSave.disabled = false; el.cardFixSave.textContent = 'Save correction';
+        if (r && r.ok) {
+          setScanStatus('✏️ ' + (r.message || 'Fixed.'), 'ok');
+          el.cardFixWrap.hidden = true;
+          loadProductCard(code);
+          savesInFlight = 0; pollFeed();
+        } else {
+          toast((r && r.message) || 'Could not save that — try again.');
+        }
+      });
+  });
+  function closeActionSheet(){ el.actOverlay.hidden = true; actEvt = null; }
+
+  el.actUndoBtn.addEventListener('click', function(){
+    if (!actEvt) return;
+    var a = actEvt.action;
+    el.actConfirmText.textContent = (a === 'add') ? 'This removes those units from ' + L(actEvt.location) + ' again.'
+      : (a === 'remove') ? 'This puts those units back at ' + L(actEvt.location) + '.'
+      : 'This moves the item back to where it was before.';
+    var someoneElse = String(actEvt.scannedBy || '').toLowerCase() !== String(scannerName || '').toLowerCase();
+    el.actPin.hidden = !someoneElse;
+    if (someoneElse) el.actConfirmText.textContent += ' This was scanned by ' + (actEvt.scannedBy || 'someone else') + ', so the PIN is needed.';
+    el.actUndoBtn.hidden = true;
+    el.actConfirmWrap.hidden = false;
+  });
+
+  el.actConfirmBtn.addEventListener('click', function(){
+    if (!actEvt) return;
+    var evt = actEvt;
+    el.actConfirmBtn.disabled = true;
+    el.actConfirmBtn.textContent = 'Undoing…';
+    timedPost({ op: 'undo', productCode: evt.productCode, action: evt.action, location: evt.location,
+      quantity: evt.quantity, timestamp: evt.timestamp, scannedBy: scannerName || 'Unknown', pin: el.actPin.value.trim() })
+      .then(function(resp){
+        el.actConfirmBtn.disabled = false;
+        el.actConfirmBtn.textContent = 'Yes, undo it';
+        if (resp && !resp.ok && (resp.error === 'bad_pin' || resp.error === 'pin_required')) {
+          playErrorBeep();
+          toast(resp.message);
+          return;
+        }
+        closeActionSheet();
+        if (resp && resp.ok) {
+          playBeep();
+          setScanStatus('↩ ' + (resp.message || 'Undone.'), 'ok');
+          localScans.forEach(function(e){ if (e === evt) e.action = e.action + ' (undone)'; });
+          savesInFlight = 0;
+          pollFeed();
+        } else {
+          playErrorBeep();
+          setScanStatus((resp && resp.message) || 'Could not undo that — try again.', 'error');
+        }
+      });
+  });
+
+  el.actPrintBtn.addEventListener('click', function(){
+    if (!actEvt) return;
+    var code = actEvt.productCode;
+    closeActionSheet();
+    printToLabelPrinter(code);
+  });
+  el.actCloseBtn.addEventListener('click', closeActionSheet);
+  el.actCancelBtn.addEventListener('click', closeActionSheet);
+  el.actOverlay.addEventListener('click', function(e){ if (e.target === el.actOverlay) closeActionSheet(); });
+
   // ---------- boot ----------
   function boot(){
     renderWho();
     renderLocation();
-    setScanStatus(activeLocation ? 'Scanning into ' + activeLocation + '. Tap Scan Location to change it.' : 'Scan a location to begin.');
+    setScanStatus(activeLocation ? 'Scanning into ' + L(activeLocation) + '. Tap Scan Location to change it.' : 'Scan a location to begin.');
     renderFeed(mergeFeed());
     checkForUpdate(false);
 
