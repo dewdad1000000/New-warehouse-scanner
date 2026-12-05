@@ -1379,18 +1379,46 @@ function checkPin_(pin) {
  * editor and sets a new one from the app.
  */
 function handleSetPin_(body) {
+  // v14 (Steve): ONE shared PIN. It can only be set when none exists —
+  // once set, the PIN boxes disappear from every phone's Settings, and the
+  // PIN is emailed to the Sheet owner (admin). To change/replace it, the
+  // admin runs resetUndoPin() in the Apps Script editor, then anyone sets
+  // a new one from the app.
   const newPin = String(body.newPin || '').trim();
   if (!/^\d{4}$/.test(newPin)) return jsonOutput_({ ok: false, error: 'bad_format', message: 'The PIN must be exactly 4 digits.' });
   const props = PropertiesService.getScriptProperties();
   if (props.getProperty(UNDO_PIN_PROP)) {
-    const c = checkPin_(body.currentPin);
-    if (!c.ok) return jsonOutput_(c.error === 'pin_required' ? { ok: false, error: 'pin_required', message: 'Enter the current PIN to change it.' } : c);
+    return jsonOutput_({ ok: false, error: 'pin_already_set', message: 'A PIN is already set. If it\'s forgotten, ask the admin — it was emailed to them.' });
   }
   props.setProperty(UNDO_PIN_PROP, newPin);
-  return jsonOutput_({ ok: true, message: 'PIN saved.' });
+  const mailed = emailPinToAdmin_(newPin, String(body.scannedBy || '').trim());
+  return jsonOutput_({ ok: true, mailed: mailed, message: mailed ? 'PIN saved and emailed to the admin.' : 'PIN saved.' });
 }
 
-/** Run by hand in the Apps Script editor if the PIN is forgotten. */
+/** Emails the PIN to the Sheet owner. Returns false (never throws) if email isn't allowed yet. */
+function emailPinToAdmin_(pin, setBy) {
+  try {
+    const to = Session.getEffectiveUser().getEmail();
+    if (!to) return false;
+    MailApp.sendEmail(to, 'Optimus — Undo & Fix PIN',
+      'The Optimus Undo & Fix PIN is: ' + pin + '\n\n' +
+      (setBy ? 'Set from the app by: ' + setBy + '\n' : '') +
+      'Set on: ' + new Date() + '\n\n' +
+      'Keep this email. If the PIN ever needs to change: open the Apps Script editor, choose "resetUndoPin" in the function list and click Run, then set a new PIN in the app (Settings → Undo & Fix PIN). The new PIN will be emailed to you too.');
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Run by hand: emails you the current PIN (also approves the email permission the first time). */
+function emailCurrentPin() {
+  const pin = PropertiesService.getScriptProperties().getProperty(UNDO_PIN_PROP);
+  if (!pin) { Logger.log('No PIN is set yet. Set one in the app: Settings → Undo & Fix PIN.'); return; }
+  Logger.log(emailPinToAdmin_(pin, '') ? 'Emailed the current PIN to ' + Session.getEffectiveUser().getEmail() : 'Could not send the email.');
+}
+
+/** Run by hand in the Apps Script editor to clear the PIN so a new one can be set from the app. */
 function resetUndoPin() {
   PropertiesService.getScriptProperties().deleteProperty(UNDO_PIN_PROP);
   Logger.log('PIN cleared. Set a new one from the app: Settings → Undo & Fix PIN.');

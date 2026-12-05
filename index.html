@@ -431,9 +431,6 @@
         <button type="submit">Add</button>
       </form>
 
-      <p class="field-label">Products</p>
-      <p class="muted small">Register a new product and get a ready-to-use code automatically — no need to pick a number yourself.</p>
-      <button id="openProductBtn" class="secondary-btn full" type="button">+ Add New Product</button>
 
       <p class="field-label">Shipping Labels</p>
       <p class="muted small">Make a 4×6 shipping label any time, and edit your From address. A label is also offered automatically after every Sold scan.</p>
@@ -441,11 +438,11 @@
 
       <p class="field-label">Undo &amp; Fix PIN</p>
       <p class="muted small">A 4-digit PIN for undoing someone else's scan and for "Fix quantity." People can always undo their own scan until the next location scan without it.</p>
-      <div class="ship-grid">
-        <input id="pinCurrent" type="password" inputmode="numeric" maxlength="4" placeholder="Current PIN (if one is set)" autocomplete="off">
+      <div class="status-row" id="pinStatusRow">Checking…</div>
+      <div id="pinSetWrap" hidden>
         <input id="pinNew" type="password" inputmode="numeric" maxlength="4" placeholder="New 4-digit PIN" autocomplete="off">
+        <button id="pinSaveBtn" class="secondary-btn full" type="button" style="margin-top:8px;">Save PIN</button>
       </div>
-      <button id="pinSaveBtn" class="secondary-btn full" type="button">Save PIN</button>
 
       <p class="field-label">Label Printer</p>
       <p class="muted small">Prints the SKU code + QR code straight to your Polono P31S over Bluetooth, laid out like your sample label. Works in Chrome on Android — connect once on each phone and it's remembered after that.</p>
@@ -676,6 +673,14 @@
       </button>
     </section>
 
+    <!-- v14: moved here from Settings (Steve) — one obvious place. -->
+    <section class="scan-actions single">
+      <button id="openProductBtn" class="action-btn outline" type="button">
+        <span class="action-icon">+</span>
+        <span>Add New Product</span>
+      </button>
+    </section>
+
     <section class="scan-status" id="scanStatus">
       <p class="scan-status-text" id="scanStatusText">Scan a location to begin.</p>
     </section>
@@ -738,7 +743,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 13;
+  var APP_VERSION = 14;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -812,7 +817,7 @@
    'shipPreview','shipSendBtn','shipSaveImgBtn','shipSkipBtn',
    'actOverlay','actEyebrow','actTitle','actCloseBtn','actDetail','actUndoBtn','actConfirmWrap','actConfirmText','actConfirmBtn','actUndoNote','actPrintBtn','actCancelBtn',
    'actPin','cardWhere','cardFixBtn','cardFixWrap','cardFixLoc','cardFixQty','cardFixPin','cardFixSave','cardHistory','cardHistoryNote',
-   'lookupBtn','pinCurrent','pinNew','pinSaveBtn'
+   'lookupBtn','pinNew','pinSaveBtn','pinStatusRow','pinSetWrap'
   ].forEach(function(id){ el[id] = document.getElementById(id); });
 
   el.versionTag.textContent = 'v' + APP_VERSION;
@@ -989,6 +994,7 @@
     el.webAppUrlInput.value = config.webAppUrl;
     renderRoster();
     renderConnectionStatus();
+    refreshPinState();
     el.settingsOverlay.hidden = false;
   }
   el.settingsBtn.addEventListener('click', openSettings);
@@ -2713,14 +2719,34 @@
 
 
   // ---------- Undo & Fix PIN (v13) ----------
+  // v14: one shared PIN, set once. When a PIN exists the boxes are hidden
+  // on every phone; only the admin can clear it (resetUndoPin in Apps Script).
+  function showPinState(isSet){
+    el.pinSetWrap.hidden = isSet;
+    el.pinStatusRow.className = 'status-row' + (isSet ? ' good' : ' warn');
+    el.pinStatusRow.textContent = isSet
+      ? '✓ The PIN is set. Forgot it? Ask the admin — it was emailed to them.'
+      : 'No PIN yet. Set one 4-digit PIN for the whole team:';
+  }
+  function refreshPinState(){
+    el.pinStatusRow.className = 'status-row';
+    el.pinStatusRow.textContent = 'Checking…';
+    el.pinSetWrap.hidden = true;
+    if (!config.webAppUrl) return;
+    var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
+    fetch(config.webAppUrl + sep + 'action=pinStatus').then(function(r){ return r.json(); })
+      .then(function(d){ if (d && d.ok) showPinState(!!d.pinSet); else el.pinStatusRow.textContent = 'Could not check the PIN right now.'; })
+      .catch(function(){ el.pinStatusRow.textContent = 'Could not check the PIN right now.'; });
+  }
   el.pinSaveBtn.addEventListener('click', function(){
     var np = el.pinNew.value.trim();
-    if (!/^\d{4}$/.test(np)) { toast('The new PIN must be exactly 4 digits.'); return; }
+    if (!/^\d{4}$/.test(np)) { toast('The PIN must be exactly 4 digits.'); return; }
     el.pinSaveBtn.disabled = true; el.pinSaveBtn.textContent = 'Saving…';
-    timedPost({ op: 'setPin', currentPin: el.pinCurrent.value.trim(), newPin: np }).then(function(r){
+    timedPost({ op: 'setPin', newPin: np, scannedBy: scannerName || 'Unknown' }).then(function(r){
       el.pinSaveBtn.disabled = false; el.pinSaveBtn.textContent = 'Save PIN';
-      toast((r && r.message) || (r && r.ok ? 'PIN saved.' : 'Could not save the PIN.'));
-      if (r && r.ok) { el.pinCurrent.value = ''; el.pinNew.value = ''; }
+      toast((r && r.message) || 'Could not save the PIN.');
+      el.pinNew.value = '';
+      if (r && (r.ok || r.error === 'pin_already_set')) showPinState(true);
     });
   });
 

@@ -1,5 +1,5 @@
 {
-  "version": 13,
+  "version": 14,
   "released": "2026-12-04",
-  "notes": "Product card: tap any Live activity line or use Look up to see where a product is, its history, undo, reprint or fix the quantity. Undo works for your own scans until the next location scan; other people's scans and Fix quantity need the 4-digit PIN. Printer connection no longer gets stuck, and leaving the new-product screen keeps the same SKU."
+  "notes": "Add New Product is now a button on the front screen. The Undo & Fix PIN can only be set once; after that the PIN boxes disappear from Settings, and the PIN is emailed to the admin."
 }
