@@ -396,6 +396,9 @@ function doGet(e) {
   if (action === 'recentProducts') {
     return jsonOutput_({ ok: true, products: getRecentProducts_(e) });
   }
+  if (action === 'searchProducts') {
+    return jsonOutput_(searchProducts_(e));
+  }
   if (action === 'productInfo') {
     return jsonOutput_(getProductInfo_(e));
   }
@@ -1442,7 +1445,7 @@ function getProductInfo_(e) {
   if (last >= 2) {
     const n = Math.min(last - 1, 5000);
     const rows = history.getRange(last - n + 1, 1, n, 8).getValues();
-    for (let i = rows.length - 1; i >= 0 && out.length < 40; i--) {
+    for (let i = rows.length - 1; i >= 0 && out.length < 100; i--) {
       const r = rows[i];
       if (!codesMatch_(String(r[1]).trim(), code)) continue;
       out.push({
@@ -1483,6 +1486,58 @@ function handleSetQuantity_(body) {
   const history = getOrCreateSheet_(ss, HISTORY_SHEET_NAME, HISTORY_HEADERS);
   appendHistoryRow_(history, now, productCode, product.name, 'Correction', res.applied, location, res.newQuantity, scannedBy);
   return jsonOutput_({ ok: true, message: 'Fixed: ' + (product.name || productCode) + ' at ' + location + ' changed from ' + before + ' to ' + res.newQuantity + '.', newQuantity: res.newQuantity });
+}
+
+/**
+ * v15 (2026-12-05): GET ?action=searchProducts&q=... — find products by SKU
+ * or by words in the description (every word must appear, any order, not
+ * case-sensitive), OR everything on a shelf when q is a location code
+ * ("L 2D3" / "L2D3"). Returns up to 50 matches, each with where it is now.
+ * Exact SKU matches come first.
+ */
+function searchProducts_(e) {
+  const raw = String((e && e.parameter && e.parameter.q) || '').trim();
+  if (!raw) return { ok: true, query: raw, results: [] };
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const products = readCols_(getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS), 2);
+  const current = readCols_(getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS), 4);
+
+  // Where every product is right now: code → [{location, quantity}]
+  const where = {};
+  for (let i = 1; i < current.length; i++) {
+    const code = String(current[i][0] || '').trim();
+    const qty = Number(current[i][3]) || 0;
+    if (!code || qty <= 0) continue;
+    const key = code.toUpperCase();
+    (where[key] = where[key] || []).push({ location: String(current[i][2] || '').trim(), quantity: qty });
+  }
+
+  // A location code ("L 2D3", "L-2D3", "l2d3") → everything on that shelf.
+  const locMatch = /^L(?![a-zA-Z])[\s:._-]*(.+)$/i.exec(raw);
+  const shelf = locMatch ? locMatch[1].trim().toUpperCase() : '';
+  const tokens = raw.toLowerCase().split(/\s+/).filter(function(t){ return t; });
+
+  const results = [];
+  for (let i = 1; i < products.length; i++) {
+    const code = String(products[i][0] || '').trim();
+    if (!code) continue;
+    const name = String(products[i][1] || '');
+    const locs = where[code.toUpperCase()] || [];
+    let hit = false, exact = false;
+    if (shelf && locs.some(function(l){ return l.location.toUpperCase() === shelf; })) hit = true;
+    if (!hit) {
+      const hay = (code + ' ' + name).toLowerCase();
+      hit = tokens.every(function(t){ return hay.indexOf(t) !== -1; });
+      exact = hit && codesMatch_(code.toUpperCase(), raw.toUpperCase());
+    }
+    if (hit) results.push({ productCode: code, name: name, locations: locs, exact: exact });
+  }
+  results.sort(function(a, b){
+    if (a.exact !== b.exact) return a.exact ? -1 : 1;
+    return a.productCode < b.productCode ? -1 : (a.productCode > b.productCode ? 1 : 0);
+  });
+  const total = results.length;
+  return { ok: true, query: raw, shelf: shelf || '', total: total, results: results.slice(0, 50) };
 }
 
 function jsonOutput_(obj) {

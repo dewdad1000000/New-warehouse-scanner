@@ -1,5 +1,5 @@
 {
-  "version": 14,
-  "released": "2026-12-04",
-  "notes": "Add New Product is now a button on the front screen. The Undo & Fix PIN can only be set once; after that the PIN boxes disappear from Settings, and the PIN is emailed to the admin."
+  "version": 15,
+  "released": "2026-12-05",
+  "notes": "Find a product: search by SKU, words in the description, or a shelf (L 2D3) on the phone or a computer. The product card shows where it is now and its full history with dates. On a computer screen Optimus uses a two-column layout, and the search box is ready for a USB/wireless QR scanner."
 }

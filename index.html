@@ -392,6 +392,28 @@
     color:var(--text);border-radius:10px;padding:11px 12px;font-size:.95rem;font-family:var(--font-body);
   }
   #cardHistory .feed-row{padding:8px 10px;}
+  /* ---------- v15: search + computer layout ---------- */
+  .search-block{margin-top:18px;display:flex;flex-direction:column;gap:10px;}
+  .search-title{font-size:1rem;}
+  .search-row{display:flex;gap:8px;}
+  .search-row input{flex:1;min-width:0;background:var(--surface);border:1px solid var(--border);color:var(--text);
+    border-radius:12px;padding:13px 14px;font-size:1rem;font-family:var(--font-body);}
+  .search-go{width:52px;border-radius:12px;border:none;background:var(--text);color:var(--bg);font-size:1.1rem;}
+  #searchResults .feed-row{align-items:flex-start;}
+  #searchResults .feed-item{white-space:normal;}
+  #searchResults .feed-sub{white-space:normal;}
+  .search-code{font-family:var(--font-mono);font-weight:700;margin-right:6px;}
+  @media (min-width: 900px){
+    #main{max-width:1180px;}
+    .main-grid{display:grid;grid-template-columns:460px 1fr;column-gap:32px;
+      grid-template-areas:"scan search" "feed search";align-items:start;}
+    #scanBlock{grid-area:scan;}
+    .search-block{grid-area:search;position:sticky;top:90px;margin-top:14px;
+      max-height:calc(100vh - 110px);overflow:auto;padding-right:4px;}
+    .main-grid > .feed{grid-area:feed;}
+    .overlay{align-items:center;}
+    .overlay-card{max-width:680px;}
+  }
 </style>
 </head>
 <body>
@@ -637,6 +659,10 @@
       <button id="dismissUpdateBtn" type="button" class="update-banner-x" aria-label="Dismiss for now">✕</button>
     </div>
 
+    <!-- v15: three blocks — scanning, search, live activity. One column on a
+         phone; two columns on a computer screen (see .main-grid CSS). -->
+    <div class="main-grid">
+    <div id="scanBlock">
     <section class="location-banner is-empty" id="locationBanner">
       <div>
         <p class="eyebrow" id="locationLabel">No location set</p>
@@ -686,17 +712,32 @@
     </section>
 
     <p class="session-count" id="sessionCount" hidden></p>
+    </div>
+
+    <!-- v15: find any product by SKU, words in its description, or a shelf
+         ("L 2D3"). Also the future input for a USB/wireless QR scanner on a
+         computer: scanning a label into this box opens that product. -->
+    <section class="search-block" id="searchBlock">
+      <h2 class="search-title">Find a product</h2>
+      <div class="search-row">
+        <input id="searchInput" type="search" enterkeyhint="search" autocomplete="off" placeholder="SKU, description, or shelf (L 2D3)">
+        <button id="searchBtn" class="search-go" type="button" aria-label="Search">🔍</button>
+      </div>
+      <button id="lookupBtn" class="secondary-btn full" type="button">📷 Scan a product label instead</button>
+      <p class="muted small" id="searchMeta"></p>
+      <ul id="searchResults" class="feed-list"></ul>
+    </section>
 
     <section class="feed">
       <div class="feed-head">
         <h2>Live activity</h2>
         <span class="muted small" id="feedMeta"></span>
       </div>
-      <button id="lookupBtn" class="secondary-btn full" type="button" style="margin-bottom:10px;">🔍 Look up a product (scan its label)</button>
       <p class="muted small" style="margin:-4px 0 10px;">Tap any line below to see that product, undo the scan, or reprint its label.</p>
       <ul id="feedList" class="feed-list"></ul>
       <p id="feedEmpty" class="muted small feed-empty">Scans will show up here the moment they happen — on this phone and every other one connected to this app.</p>
     </section>
+    </div>
   </div>
 
   <div id="viewfinder" class="viewfinder" hidden>
@@ -743,7 +784,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 14;
+  var APP_VERSION = 15;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -817,7 +858,8 @@
    'shipPreview','shipSendBtn','shipSaveImgBtn','shipSkipBtn',
    'actOverlay','actEyebrow','actTitle','actCloseBtn','actDetail','actUndoBtn','actConfirmWrap','actConfirmText','actConfirmBtn','actUndoNote','actPrintBtn','actCancelBtn',
    'actPin','cardWhere','cardFixBtn','cardFixWrap','cardFixLoc','cardFixQty','cardFixPin','cardFixSave','cardHistory','cardHistoryNote',
-   'lookupBtn','pinNew','pinSaveBtn','pinStatusRow','pinSetWrap'
+   'lookupBtn','pinNew','pinSaveBtn','pinStatusRow','pinSetWrap',
+   'searchInput','searchBtn','searchMeta','searchResults'
   ].forEach(function(id){ el[id] = document.getElementById(id); });
 
   el.versionTag.textContent = 'v' + APP_VERSION;
@@ -2843,7 +2885,7 @@
         cardLocations.forEach(function(l){ el.cardWhere.appendChild(cardRow(L(l.location), l.quantity + ' on hand')); });
         el.cardFixBtn.hidden = false;
         (d.history || []).forEach(function(h){
-          el.cardHistory.appendChild(cardRow(histLabel(h), relTime(Number(h.timestamp)) + ' · ' + (h.scannedBy || '')));
+          el.cardHistory.appendChild(cardRow(histLabel(h), fullDate(Number(h.timestamp)) + ' · ' + (h.scannedBy || '')));
         });
         el.cardHistoryNote.textContent = (d.history && d.history.length)
           ? 'Showing the latest ' + d.history.length + '. Anything older than 90 days is in the "Optimus History Archive" sheet.'
@@ -2940,6 +2982,78 @@
   el.actCloseBtn.addEventListener('click', closeActionSheet);
   el.actCancelBtn.addEventListener('click', closeActionSheet);
   el.actOverlay.addEventListener('click', function(e){ if (e.target === el.actOverlay) closeActionSheet(); });
+
+
+  // ---------- product search (v15, 2026-12-05) ----------
+  // Search by SKU, words in the description, or a shelf code. Typing
+  // searches after a short pause; Enter searches right away and, if there's
+  // an exact SKU match (e.g. a QR scanner just "typed" a label), opens it.
+  function fullDate(ts){
+    if (!ts) return '';
+    var d = new Date(ts);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  var searchTimer = null;
+  var searchSeq = 0;
+  function renderSearchResults(d){
+    el.searchResults.innerHTML = '';
+    if (!d || !d.ok) { el.searchMeta.textContent = (d && d.message) || 'Could not search right now — check your connection.'; return; }
+    var list = d.results || [];
+    if (!list.length) { el.searchMeta.textContent = 'No products match "' + d.query + '".'; return; }
+    el.searchMeta.textContent = (d.shelf ? 'On shelf ' + L(d.shelf) + ': ' : '') +
+      (d.total > list.length ? 'Showing ' + list.length + ' of ' + d.total + ' matches — add more words to narrow it down.' : d.total + (d.total === 1 ? ' match' : ' matches')) + ' · tap one to open it';
+    list.forEach(function(p){
+      var li = document.createElement('li');
+      li.className = 'feed-row';
+      li.innerHTML = '<span class="feed-main"><div class="feed-item"><span class="search-code"></span><span class="search-name"></span></div><div class="feed-sub"></div></span>';
+      li.querySelector('.search-code').textContent = p.productCode;
+      li.querySelector('.search-name').textContent = p.name || '';
+      var locs = p.locations || [];
+      li.querySelector('.feed-sub').textContent = locs.length
+        ? locs.map(function(l){ return L(l.location) + ' (' + l.quantity + ')'; }).join(', ')
+        : 'Not on any shelf right now';
+      li.addEventListener('click', function(){ openActionSheet({ productCode: p.productCode, productName: p.name, reprintOnly: true }); });
+      el.searchResults.appendChild(li);
+    });
+  }
+  function runSearch(openExact){
+    var q = el.searchInput.value.trim();
+    if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
+    if (!q) { el.searchResults.innerHTML = ''; el.searchMeta.textContent = ''; return; }
+    if (!config.webAppUrl) { el.searchMeta.textContent = 'No Google Sheet connected yet.'; return; }
+    var seq = ++searchSeq;
+    el.searchMeta.textContent = 'Searching…';
+    var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
+    fetch(config.webAppUrl + sep + 'action=searchProducts&q=' + encodeURIComponent(q))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (seq !== searchSeq) return; // a newer search already started
+        renderSearchResults(d);
+        var list = (d && d.results) || [];
+        if (openExact && list.length && (list[0].exact || list.length === 1)) {
+          openActionSheet({ productCode: list[0].productCode, productName: list[0].name, reprintOnly: true });
+        }
+      })
+      .catch(function(){ if (seq === searchSeq) el.searchMeta.textContent = 'Could not search right now — check your connection.'; });
+  }
+  el.searchInput.addEventListener('input', function(){
+    if (searchTimer) clearTimeout(searchTimer);
+    var q = el.searchInput.value.trim();
+    if (q.length < 2) { if (!q) { el.searchResults.innerHTML = ''; el.searchMeta.textContent = ''; } return; }
+    searchTimer = setTimeout(function(){ runSearch(false); }, 450);
+  });
+  el.searchInput.addEventListener('keydown', function(e){
+    if (e.key === 'Enter') { e.preventDefault(); runSearch(true); }
+  });
+  el.searchBtn.addEventListener('click', function(){ runSearch(true); });
+  // On a computer, put the cursor in the search box so a scanner (or the
+  // keyboard) can be used straight away. Not on phones — it would pop up
+  // the keyboard every time the app opens.
+  if (window.matchMedia && window.matchMedia('(min-width: 900px)').matches) {
+    setTimeout(function(){ try { el.searchInput.focus(); } catch(e){} }, 300);
+  }
 
   // ---------- boot ----------
   function boot(){
