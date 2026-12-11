@@ -615,6 +615,20 @@
 
       <p class="field-label">Where it is now</p>
       <ul id="cardWhere" class="feed-list"></ul>
+      <!-- v16: record a sale without scanning (for items sold but never scanned). -->
+      <button id="cardSoldBtn" class="primary-btn full" type="button" hidden>💲 Mark Sold</button>
+      <div id="cardSoldWrap" class="ship-section" hidden>
+        <p style="font-weight:700;">Mark Sold</p>
+        <select id="cardSoldLoc" style="width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);font-size:.95rem;"></select>
+        <div class="qty-stepper">
+          <button id="cardSoldMinus" class="icon-btn" type="button" aria-label="Fewer">−</button>
+          <input id="cardSoldQty" type="number" inputmode="numeric" min="1" step="1" value="1" />
+          <button id="cardSoldPlus" class="icon-btn" type="button" aria-label="More">+</button>
+        </div>
+        <p class="muted small" id="cardSoldHint"></p>
+        <button id="cardSoldSave" class="primary-btn full" type="button">Confirm sale</button>
+        <button id="cardSoldCancel" class="secondary-btn full" type="button">Cancel</button>
+      </div>
       <button id="cardFixBtn" class="secondary-btn full" type="button">✏️ Fix quantity (PIN)</button>
       <div id="cardFixWrap" class="ship-section" hidden>
         <select id="cardFixLoc" style="width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);font-size:.95rem;"></select>
@@ -784,7 +798,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 15;
+  var APP_VERSION = 16;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -859,7 +873,8 @@
    'actOverlay','actEyebrow','actTitle','actCloseBtn','actDetail','actUndoBtn','actConfirmWrap','actConfirmText','actConfirmBtn','actUndoNote','actPrintBtn','actCancelBtn',
    'actPin','cardWhere','cardFixBtn','cardFixWrap','cardFixLoc','cardFixQty','cardFixPin','cardFixSave','cardHistory','cardHistoryNote',
    'lookupBtn','pinNew','pinSaveBtn','pinStatusRow','pinSetWrap',
-   'searchInput','searchBtn','searchMeta','searchResults'
+   'searchInput','searchBtn','searchMeta','searchResults',
+   'cardSoldBtn','cardSoldWrap','cardSoldLoc','cardSoldMinus','cardSoldQty','cardSoldPlus','cardSoldHint','cardSoldSave','cardSoldCancel'
   ].forEach(function(id){ el[id] = document.getElementById(id); });
 
   el.versionTag.textContent = 'v' + APP_VERSION;
@@ -2836,6 +2851,8 @@
     el.actUndoNote.textContent = reason;
     el.actPin.value = '';
     el.cardFixWrap.hidden = true;
+    el.cardSoldWrap.hidden = true;
+    el.cardSoldBtn.hidden = true;
     el.actOverlay.hidden = false;
     loadProductCard(evt.productCode);
   }
@@ -2843,6 +2860,7 @@
   // ---------- product card (v13) ----------
   // Where the product is now + its History (newest first), from the Sheet.
   var cardLocations = [];
+  var cardProductName = '';
   function histLabel(h){
     var a = String(h.action || '');
     var q = h.quantity;
@@ -2871,6 +2889,7 @@
     el.cardWhere.appendChild(cardRow('Loading…', ''));
     el.cardHistoryNote.textContent = '';
     el.cardFixBtn.hidden = true;
+    el.cardSoldBtn.hidden = true;
     if (!config.webAppUrl) return;
     var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
     fetch(config.webAppUrl + sep + 'action=productInfo&code=' + encodeURIComponent(code))
@@ -2884,6 +2903,8 @@
         if (!cardLocations.length) el.cardWhere.appendChild(cardRow('Not on any shelf right now', ''));
         cardLocations.forEach(function(l){ el.cardWhere.appendChild(cardRow(L(l.location), l.quantity + ' on hand')); });
         el.cardFixBtn.hidden = false;
+        el.cardSoldBtn.hidden = !cardLocations.length;
+        cardProductName = d.name || '';
         (d.history || []).forEach(function(h){
           el.cardHistory.appendChild(cardRow(histLabel(h), fullDate(Number(h.timestamp)) + ' · ' + (h.scannedBy || '')));
         });
@@ -3054,6 +3075,72 @@
   if (window.matchMedia && window.matchMedia('(min-width: 900px)').matches) {
     setTimeout(function(){ try { el.searchInput.focus(); } catch(e){} }, 300);
   }
+
+
+  // ---------- Mark Sold from the product card (v16, 2026-12-11) ----------
+  // For items that were sold but never scanned: find the product, tap Mark
+  // Sold, pick the shelf + how many. It's recorded exactly like a scanned
+  // Sold (a "Remove" row in History, no PIN), can be undone by the same
+  // person until the next location scan, and offers the shipping label.
+  function soldMax(){
+    var opt = el.cardSoldLoc.options[el.cardSoldLoc.selectedIndex];
+    return opt ? Number(opt.getAttribute('data-qty')) || 1 : 1;
+  }
+  function clampSoldQty(){
+    var n = parseInt(el.cardSoldQty.value, 10);
+    if (!Number.isFinite(n) || n < 1) n = 1;
+    var max = soldMax();
+    if (n > max) n = max;
+    el.cardSoldQty.value = String(n);
+    el.cardSoldHint.textContent = max + ' on hand at ' + L(el.cardSoldLoc.value) + '.';
+  }
+  el.cardSoldBtn.addEventListener('click', function(){
+    el.cardSoldLoc.innerHTML = '';
+    cardLocations.slice().sort(function(a, b){ return b.quantity - a.quantity; }).forEach(function(l){
+      var o = document.createElement('option');
+      o.value = l.location; o.setAttribute('data-qty', l.quantity);
+      o.textContent = L(l.location) + ' (' + l.quantity + ' on hand)';
+      el.cardSoldLoc.appendChild(o);
+    });
+    el.cardSoldQty.value = '1';
+    clampSoldQty();
+    el.cardFixWrap.hidden = true;
+    el.cardSoldBtn.hidden = true;
+    el.cardSoldWrap.hidden = false;
+  });
+  el.cardSoldLoc.addEventListener('change', clampSoldQty);
+  el.cardSoldQty.addEventListener('change', clampSoldQty);
+  el.cardSoldMinus.addEventListener('click', function(){ el.cardSoldQty.value = String((parseInt(el.cardSoldQty.value, 10) || 1) - 1); clampSoldQty(); });
+  el.cardSoldPlus.addEventListener('click', function(){ el.cardSoldQty.value = String((parseInt(el.cardSoldQty.value, 10) || 0) + 1); clampSoldQty(); });
+  el.cardSoldCancel.addEventListener('click', function(){ el.cardSoldWrap.hidden = true; el.cardSoldBtn.hidden = !cardLocations.length; });
+
+  el.cardSoldSave.addEventListener('click', function(){
+    if (!actEvt) return;
+    clampSoldQty();
+    var code = actEvt.productCode;
+    var loc = el.cardSoldLoc.value;
+    var n = parseInt(el.cardSoldQty.value, 10) || 1;
+    var name = cardProductName || actEvt.productName || '';
+    el.cardSoldSave.disabled = true; el.cardSoldSave.textContent = 'Saving…';
+    timedPost({ op: 'scanEvent', productCode: code, location: loc, action: 'remove', quantity: n,
+      scannedBy: scannerName || 'Unknown', timestamp: Date.now() })
+      .then(function(resp){
+        el.cardSoldSave.disabled = false; el.cardSoldSave.textContent = 'Confirm sale';
+        if (resp && resp.ok) {
+          playBeep();
+          var label = resp.productName || name || code;
+          recordLocalEvent({ productCode: code, productName: resp.productName || name, action: 'sold', quantity: n,
+            location: loc, scannedBy: scannerName || 'Unknown', timestamp: Date.now() });
+          setScanStatus('Sold ' + n + ' ' + label + ' from ' + L(loc) + ' — ' +
+            (resp.newQuantity > 0 ? resp.newQuantity + ' left there.' : 'none left there.'), 'ok');
+          closeActionSheet();
+          openShipOverlay({ productCode: code, productName: resp.productName || name, quantity: n, soldFrom: loc, resumeMode: null });
+        } else {
+          playErrorBeep();
+          toast((resp && resp.message) || 'Could not save that sale — try again.');
+        }
+      });
+  });
 
   // ---------- boot ----------
   function boot(){
