@@ -1,5 +1,5 @@
 {
-  "version": 16,
+  "version": 17,
   "released": "2026-12-11",
-  "notes": "Mark Sold without scanning: find the product, open its card, tap Mark Sold, pick the shelf and how many. Recorded like a scanned sale (no PIN) and offers the shipping label."
+  "notes": "Prices: add cost, asking price and lot when adding a product (or edit them on the product card). Sold and Mark Sold ask for the sold price and platform, and every sale is saved to the new Sales tab with profit."
 }

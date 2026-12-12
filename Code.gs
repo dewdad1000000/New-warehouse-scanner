@@ -18,6 +18,14 @@
  *      'moveStock') instead of a manual Remove-then-Add, so a move can't
  *      end up only half-done — see "MOVING STOCK" below
  *
+ * PRICES AND SALES (v17, 2026-12-11)
+ * Products gets three new columns: F Cost, G Asking Price, H Lot (all
+ * optional, typed in Add New Product or on the product card). A new "Sales"
+ * tab gets one row per sale (every Sold / Mark Sold): the sold price and
+ * platform the seller typed, the item's cost at that moment, and a Profit
+ * formula. Undoing a sale marks its Sales row "Undone" (never deleted).
+ * Columns A–E of Products and every other tab are unchanged.
+ *
  * MOVING STOCK (2026-10-12)
  * A move is still, underneath, a Remove at the old location and an Add at
  * the new one — there's no other way to represent "this left here and
@@ -161,7 +169,12 @@ const PRODUCTS_SHEET_NAME = 'Products';
 const CURRENT_SHEET_NAME = 'Current Locations';
 const HISTORY_SHEET_NAME = 'History';
 
-const PRODUCTS_HEADERS = ['Product Code', 'Name', 'Restock Level', 'Date Added', 'Total On Hand'];
+const PRODUCTS_HEADERS = ['Product Code', 'Name', 'Restock Level', 'Date Added', 'Total On Hand', 'Cost', 'Asking Price', 'Lot'];
+// v17: Sales tab — one row per sale. I (Profit) is a formula; K is "Undone" when the sale was undone.
+const SALES_SHEET_NAME = 'Sales';
+const SALES_HEADERS = ['Timestamp', 'Product Code', 'Product Name', 'Quantity', 'Sold From', 'Sale Price', 'Platform', 'Cost', 'Profit', 'Sold By', 'Status'];
+const MONEY_FORMAT = '$#,##0.00';
+const PLATFORMS = ['eBay', 'Facebook', 'Vinted', 'In person', 'Other'];
 const CURRENT_HEADERS = ['Product Code', 'Product Name', 'Location', 'Quantity', 'Last Updated By', 'Last Updated At'];
 const HISTORY_HEADERS = ['Timestamp', 'Product Code', 'Product Name', 'Action', 'Quantity', 'Location', 'New Total At Location', 'Scanned By'];
 
@@ -238,6 +251,11 @@ function setupSheet() {
   // it should always read as a plain number, never inherit something odd.
   products.getRange(2, 5, TEXT_FORMAT_ROW_BUFFER, 1).setNumberFormat('0');
 
+  // v17: Cost + Asking Price as dollars, Lot as plain text.
+  products.getRange(2, 6, TEXT_FORMAT_ROW_BUFFER, 2).setNumberFormat(MONEY_FORMAT);
+  products.getRange(2, 8, TEXT_FORMAT_ROW_BUFFER, 1).setNumberFormat('@');
+  ensureSalesTab_(ss, true);
+
   // Backfill the Total On Hand formula onto every existing product row —
   // this covers rows added before this feature existed (typed in by hand)
   // as well as ones added through the app, and is safe to re-run (it just
@@ -269,6 +287,8 @@ function setupSheet() {
   products.setColumnWidths(3, 1, 120);
   products.setColumnWidths(4, 1, 140);
   products.setColumnWidths(5, 1, 130);
+  products.setColumnWidths(6, 2, 110);
+  products.setColumnWidths(8, 1, 140);
 
   current.setColumnWidths(1, 1, 140);
   current.setColumnWidths(2, 1, 200);
@@ -297,7 +317,7 @@ function setupSheet() {
   // the Apps Script editor's own Run button, a ui.alert() call just hangs
   // until the execution is killed at the 6-minute limit. Logger.log shows up
   // in the editor's "Execution log" panel instead, safely, every time.
-  Logger.log('Setup complete. "Products", "Current Locations" and "History" tabs are ready.');
+  Logger.log('Setup complete (v17). Products now has Cost, Asking Price and Lot columns, and the Sales tab is ready.');
 }
 
 /**
@@ -601,6 +621,9 @@ function doPost(e) {
     if (op === 'logShipment') {
       return handleLogShipment_(body);
     }
+    if (op === 'setProductInfo') {
+      return handleSetProductInfo_(body);
+    }
     return handleScanEvent_(body);
   } catch (err) {
     return jsonOutput_({ ok: false, error: String(err) });
@@ -628,13 +651,25 @@ function handleAddProduct_(body) {
   const productCode = getNextProductCode_(productsData);
   const timestamp = body.timestamp ? new Date(body.timestamp) : new Date();
 
+  const cost = parseMoney_(body.cost);
+  const asking = parseMoney_(body.askingPrice);
+  if (cost === null || asking === null) {
+    return jsonOutput_({ ok: false, error: 'bad_price', message: 'Prices must be numbers, like 12.50.' });
+  }
+  const lot = String(body.lot || '').trim();
+
   const newRow = products.getLastRow() + 1;
   products.getRange(newRow, 1).setNumberFormat('@'); // plain text — keep leading zeros
   products.getRange(newRow, 5).setNumberFormat('0');
+  products.getRange(newRow, 6, 1, 2).setNumberFormat(MONEY_FORMAT);
+  products.getRange(newRow, 8).setNumberFormat('@');
   products.getRange(newRow, 1, 1, 4).setValues([[productCode, name, '', timestamp]]);
   products.getRange(newRow, 5).setFormula(totalOnHandFormula_(newRow));
+  if (cost !== '' || asking !== '' || lot) {
+    products.getRange(newRow, 6, 1, 3).setValues([[cost, asking, lot]]);
+  }
 
-  return jsonOutput_({ ok: true, productCode: productCode, name: name });
+  return jsonOutput_({ ok: true, productCode: productCode, name: name, cost: cost, askingPrice: asking, lot: lot });
 }
 
 /**
@@ -728,7 +763,15 @@ function handleScanEvent_(body) {
 
   appendHistoryRow_(history, timestamp, productCode, product.name, action === 'add' ? 'Add' : 'Remove', quantity, location, newQuantity, scannedBy);
 
-  return jsonOutput_({ ok: true, productName: product.name, newQuantity: newQuantity });
+  // v17: every Sold is also a sale. (A phone can send sale:false to opt out;
+  // none does today.) Price/platform are optional — blank is fine.
+  let saleLogged = false;
+  if (action === 'remove' && body.sale !== false) {
+    appendSaleRow_(ss, product, productCode, quantity, location, body.salePrice, body.platform, scannedBy, timestamp);
+    saleLogged = true;
+  }
+
+  return jsonOutput_({ ok: true, productName: product.name, newQuantity: newQuantity, saleLogged: saleLogged });
 }
 
 /**
@@ -1099,7 +1142,7 @@ function repairTotalOnHandFormulas_() {
 
 /** Display-only "L " in front of every location column (see LOCATION_DISPLAY_FORMAT). */
 function applyLocationDisplay_(ss) {
-  const targets = [[CURRENT_SHEET_NAME, 3], [HISTORY_SHEET_NAME, 6], [SHIPMENTS_SHEET_NAME, 5]];
+  const targets = [[CURRENT_SHEET_NAME, 3], [HISTORY_SHEET_NAME, 6], [SHIPMENTS_SHEET_NAME, 5], [SALES_SHEET_NAME, 5]];
   targets.forEach(function(t) {
     const sh = ss.getSheetByName(t[0]);
     if (!sh) return;
@@ -1314,6 +1357,7 @@ function handleUndo_(body) {
     const res = adjustCurrent_(current, productCode, productName, location, delta, scannedBy, now);
     const label = action === 'add' ? 'Undo Add' : 'Undo Sold';
     newRows.push([now, productCode, productName, label, Math.abs(res.applied), location, res.newQuantity, scannedBy]);
+    if (action === 'remove') markSaleUndone_(ss, productCode, location, quantity, ms(orig[0]));
     summary = action === 'add'
       ? ('Undid add: removed ' + Math.abs(res.applied) + ' ' + (productName || productCode) + ' from ' + location + ' — now ' + res.newQuantity + ' there.')
       : ('Undid sale: put ' + res.applied + ' ' + (productName || productCode) + ' back at ' + location + ' — now ' + res.newQuantity + ' there.');
@@ -1455,7 +1499,12 @@ function getProductInfo_(e) {
       });
     }
   }
-  return { ok: true, productCode: code, name: product.name, locations: locations, history: out };
+  const extra = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS).getRange(product.rowIndex, 6, 1, 3).getValues()[0];
+  return {
+    ok: true, productCode: code, name: product.name, locations: locations, history: out,
+    cost: moneyOut_(extra[0]), askingPrice: moneyOut_(extra[1]), lot: String(extra[2] || ''),
+    sales: getProductSales_(ss, code, 20), platforms: PLATFORMS
+  };
 }
 
 /**
@@ -1538,6 +1587,144 @@ function searchProducts_(e) {
   });
   const total = results.length;
   return { ok: true, query: raw, shelf: shelf || '', total: total, results: results.slice(0, 50) };
+}
+
+// ============================================================
+// v17 (2026-12-11): prices, lots and the Sales tab
+// ============================================================
+
+/** '' for blank, a number for "12.5" / "$1,200.00", null if it isn't a number or is negative. */
+function parseMoney_(v) {
+  if (v === undefined || v === null) return '';
+  if (typeof v === 'number') return (isFinite(v) && v >= 0) ? Math.round(v * 100) / 100 : null;
+  const t = String(v).replace(/[$,\s]/g, '');
+  if (!t) return '';
+  if (!/^\d*\.?\d+$/.test(t) && !/^\d+\.$/.test(t)) return null;
+  const n = Number(t);
+  return (isFinite(n) && n >= 0) ? Math.round(n * 100) / 100 : null;
+}
+
+/** A sheet cell → number or '' (for sending to the app). */
+function moneyOut_(v) {
+  if (v === '' || v === null || v === undefined) return '';
+  const n = Number(v);
+  return isFinite(n) ? n : '';
+}
+
+/** Creates (if missing) and formats the Sales tab. */
+function ensureSalesTab_(ss, fromSetup) {
+  const isNew = !ss.getSheetByName(SALES_SHEET_NAME);
+  const sales = getOrCreateSheet_(ss, SALES_SHEET_NAME, SALES_HEADERS, fromSetup);
+  if (isNew || fromSetup) {
+    formatHeader_(sales, SALES_HEADERS.length);
+    sales.getRange(2, 2, TEXT_FORMAT_ROW_BUFFER, 1).setNumberFormat('@');                    // Product Code
+    sales.getRange(2, 5, TEXT_FORMAT_ROW_BUFFER, 1).setNumberFormat(LOCATION_DISPLAY_FORMAT);  // Sold From
+    sales.getRange(2, 6, TEXT_FORMAT_ROW_BUFFER, 1).setNumberFormat(MONEY_FORMAT);             // Sale Price
+    sales.getRange(2, 8, TEXT_FORMAT_ROW_BUFFER, 2).setNumberFormat(MONEY_FORMAT);             // Cost, Profit
+    sales.setColumnWidths(1, SALES_HEADERS.length, 120);
+    sales.setColumnWidths(3, 1, 220);
+  }
+  return sales;
+}
+
+/**
+ * Appends one Sales row. Cost = the product's Cost (each) × quantity at the
+ * moment of the sale, so later cost edits don't rewrite old profits.
+ */
+function appendSaleRow_(ss, product, productCode, quantity, location, salePrice, platform, soldBy, timestamp) {
+  const sales = ensureSalesTab_(ss);
+  const products = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS);
+  const unitCost = moneyOut_(products.getRange(product.rowIndex, 6).getValue());
+  const cost = unitCost === '' ? '' : Math.round(unitCost * quantity * 100) / 100;
+  let price = parseMoney_(salePrice);
+  if (price === null) price = '';
+  let plat = String(platform || '').trim();
+  if (plat.length > 40) plat = plat.slice(0, 40);
+  const row = sales.getLastRow() + 1;
+  sales.getRange(row, 2).setNumberFormat('@');
+  sales.getRange(row, 5).setNumberFormat(LOCATION_DISPLAY_FORMAT);
+  sales.getRange(row, 6).setNumberFormat(MONEY_FORMAT);
+  sales.getRange(row, 8, 1, 2).setNumberFormat(MONEY_FORMAT);
+  sales.getRange(row, 1, 1, 8).setValues([[timestamp, productCode, product.name, quantity, location, price, plat, cost]]);
+  sales.getRange(row, 9).setFormula('=IF(OR(F' + row + '="",H' + row + '=""),"",F' + row + '-H' + row + ')');
+  sales.getRange(row, 10, 1, 2).setValues([[soldBy, '']]);
+  return row;
+}
+
+/** Undo of a Sold: mark the matching Sales row (same code/location/qty, within 15 s) "Undone". */
+function markSaleUndone_(ss, productCode, location, quantity, whenMs) {
+  const sales = ss.getSheetByName(SALES_SHEET_NAME);
+  if (!sales) return false;
+  const last = sales.getLastRow();
+  if (last < 2) return false;
+  const n = Math.min(last - 1, 500);
+  const start = last - n + 1;
+  const rows = sales.getRange(start, 1, n, SALES_HEADERS.length).getValues();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (String(r[10] || '').trim()) continue;
+    if (!codesMatch_(String(r[1]).trim(), productCode)) continue;
+    if (String(r[4] || '').trim() !== location) continue;
+    if (Number(r[3]) !== Number(quantity)) continue;
+    const t = r[0] instanceof Date ? r[0].getTime() : new Date(r[0]).getTime();
+    if (Math.abs(t - whenMs) > 15000) continue;
+    sales.getRange(start + i, 11).setValue('Undone');
+    return true;
+  }
+  return false;
+}
+
+/** The latest `limit` sales of one product, newest first (for the product card). */
+function getProductSales_(ss, code, limit) {
+  const sales = ss.getSheetByName(SALES_SHEET_NAME);
+  const out = [];
+  if (!sales || sales.getLastRow() < 2) return out;
+  const last = sales.getLastRow();
+  const n = Math.min(last - 1, 5000);
+  const rows = sales.getRange(last - n + 1, 1, n, SALES_HEADERS.length).getValues();
+  for (let i = rows.length - 1; i >= 0 && out.length < limit; i--) {
+    const r = rows[i];
+    if (!codesMatch_(String(r[1]).trim(), code)) continue;
+    out.push({
+      timestamp: r[0] instanceof Date ? r[0].getTime() : r[0],
+      quantity: r[3], location: String(r[4] || ''), salePrice: moneyOut_(r[5]),
+      platform: String(r[6] || ''), cost: moneyOut_(r[7]),
+      profit: (moneyOut_(r[5]) !== '' && moneyOut_(r[7]) !== '') ? Math.round((r[5] - r[7]) * 100) / 100 : '',
+      soldBy: String(r[9] || ''), status: String(r[10] || '')
+    });
+  }
+  return out;
+}
+
+/**
+ * { op:'setProductInfo', productCode, cost?, askingPrice?, lot? } — the
+ * product card's price editor. No PIN (prices aren't inventory counts).
+ * Only fields that are sent are changed; an empty string clears one.
+ */
+function handleSetProductInfo_(body) {
+  const productCode = String(body.productCode || '').trim();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const products = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS);
+  const product = findProduct_(readCols_(products, 3), productCode);
+  if (!product) return jsonOutput_({ ok: false, error: 'unknown_product', message: productCode + ' isn\'t a registered product.' });
+  const range = products.getRange(product.rowIndex, 6, 1, 3);
+  const vals = range.getValues()[0];
+  if (body.cost !== undefined) {
+    const c = parseMoney_(body.cost);
+    if (c === null) return jsonOutput_({ ok: false, error: 'bad_price', message: 'Cost must be a number, like 12.50.' });
+    vals[0] = c;
+  }
+  if (body.askingPrice !== undefined) {
+    const a = parseMoney_(body.askingPrice);
+    if (a === null) return jsonOutput_({ ok: false, error: 'bad_price', message: 'Asking price must be a number, like 25.' });
+    vals[1] = a;
+  }
+  if (body.lot !== undefined) vals[2] = String(body.lot || '').trim();
+  products.getRange(product.rowIndex, 6, 1, 2).setNumberFormat(MONEY_FORMAT);
+  products.getRange(product.rowIndex, 8).setNumberFormat('@');
+  range.setValues([vals]);
+  return jsonOutput_({ ok: true, message: 'Saved prices for ' + (product.name || productCode) + '.',
+    cost: moneyOut_(vals[0]), askingPrice: moneyOut_(vals[1]), lot: String(vals[2] || '') });
 }
 
 function jsonOutput_(obj) {

@@ -376,6 +376,8 @@
   .ship-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
   .ship-grid .span2{grid-column:1 / -1;}
   .ship-grid input{width:100%;}
+  .ship-grid select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-size:.95rem;}
+  .sale-fields{margin:10px 0 4px;}
   .ship-section{border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;}
   .ship-section summary{font-weight:700;cursor:pointer;}
   .ship-preview{display:block;margin:0 auto;width:160px;height:240px;border:1px solid var(--border);border-radius:6px;background:#fff;}
@@ -490,6 +492,13 @@
       <div id="productFormView">
         <p class="field-label">Product name</p>
         <input id="productNameInput" placeholder="e.g. Phone Case - Black" autocomplete="off" />
+        <!-- v17: optional prices + lot (can also be filled in later on the product card) -->
+        <p class="field-label">Optional — cost, asking price, lot</p>
+        <div class="ship-grid">
+          <input id="productCostInput" inputmode="decimal" placeholder="Our cost ($ each)" autocomplete="off">
+          <input id="productAskInput" inputmode="decimal" placeholder="Asking price ($)" autocomplete="off">
+          <input class="span2" id="productLotInput" placeholder="Lot — e.g. Storage unit 12" autocomplete="off">
+        </div>
         <button id="productGenerateBtn" class="primary-btn full" type="button">Generate Code &amp; Register</button>
       </div>
 
@@ -525,6 +534,11 @@
         <button id="qtyMinusBtn" class="icon-btn" type="button" aria-label="Decrease">−</button>
         <input id="qtyInput" type="number" inputmode="numeric" min="1" step="1" value="1" />
         <button id="qtyPlusBtn" class="icon-btn" type="button" aria-label="Increase">+</button>
+      </div>
+      <!-- v17: sold price + platform (Sold only; optional) -->
+      <div id="qtySaleWrap" class="ship-grid sale-fields" hidden>
+        <input id="qtySalePrice" inputmode="decimal" placeholder="Sold for ($ total)" autocomplete="off">
+        <select id="qtyPlatform" aria-label="Platform"></select>
       </div>
       <button id="qtyConfirmBtn" class="primary-btn full" type="button">Confirm</button>
       <button id="qtyCancelBtn" class="secondary-btn full" type="button">Cancel — keep scanning</button>
@@ -613,6 +627,22 @@
       <p class="muted small" id="actUndoNote" hidden></p>
       <button id="actPrintBtn" class="secondary-btn full" type="button">🖶 Reprint label</button>
 
+      <!-- v17: prices on the product card -->
+      <div id="cardPriceWrap" class="ship-section" hidden>
+        <p style="font-weight:700;">Prices</p>
+        <p class="muted small" id="cardPriceText"></p>
+        <button id="cardPriceEditBtn" class="secondary-btn full" type="button">✏️ Edit prices</button>
+        <div id="cardPriceForm" hidden>
+          <div class="ship-grid">
+            <input id="cardCostInput" inputmode="decimal" placeholder="Our cost ($ each)" autocomplete="off">
+            <input id="cardAskInput" inputmode="decimal" placeholder="Asking price ($)" autocomplete="off">
+            <input class="span2" id="cardLotInput" placeholder="Lot" autocomplete="off">
+          </div>
+          <button id="cardPriceSave" class="primary-btn full" type="button" style="margin-top:8px;">Save prices</button>
+          <button id="cardPriceCancel" class="secondary-btn full" type="button">Cancel</button>
+        </div>
+      </div>
+
       <p class="field-label">Where it is now</p>
       <ul id="cardWhere" class="feed-list"></ul>
       <!-- v16: record a sale without scanning (for items sold but never scanned). -->
@@ -624,6 +654,10 @@
           <button id="cardSoldMinus" class="icon-btn" type="button" aria-label="Fewer">−</button>
           <input id="cardSoldQty" type="number" inputmode="numeric" min="1" step="1" value="1" />
           <button id="cardSoldPlus" class="icon-btn" type="button" aria-label="More">+</button>
+        </div>
+        <div class="ship-grid">
+          <input id="cardSoldPrice" inputmode="decimal" placeholder="Sold for ($ total)" autocomplete="off">
+          <select id="cardSoldPlatform" aria-label="Platform"></select>
         </div>
         <p class="muted small" id="cardSoldHint"></p>
         <button id="cardSoldSave" class="primary-btn full" type="button">Confirm sale</button>
@@ -639,6 +673,8 @@
         <button id="cardFixSave" class="primary-btn full" type="button">Save correction</button>
       </div>
 
+      <p class="field-label" id="cardSalesLabel" hidden>Sales</p>
+      <ul id="cardSales" class="feed-list"></ul>
       <p class="field-label">History</p>
       <ul id="cardHistory" class="feed-list"></ul>
       <p class="muted small" id="cardHistoryNote"></p>
@@ -798,7 +834,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 16;
+  var APP_VERSION = 17;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -874,8 +910,39 @@
    'actPin','cardWhere','cardFixBtn','cardFixWrap','cardFixLoc','cardFixQty','cardFixPin','cardFixSave','cardHistory','cardHistoryNote',
    'lookupBtn','pinNew','pinSaveBtn','pinStatusRow','pinSetWrap',
    'searchInput','searchBtn','searchMeta','searchResults',
-   'cardSoldBtn','cardSoldWrap','cardSoldLoc','cardSoldMinus','cardSoldQty','cardSoldPlus','cardSoldHint','cardSoldSave','cardSoldCancel'
+   'cardSoldBtn','cardSoldWrap','cardSoldLoc','cardSoldMinus','cardSoldQty','cardSoldPlus','cardSoldHint','cardSoldSave','cardSoldCancel',
+   'productCostInput','productAskInput','productLotInput','qtySaleWrap','qtySalePrice','qtyPlatform','cardSoldPrice','cardSoldPlatform',
+   'cardPriceWrap','cardPriceText','cardPriceEditBtn','cardPriceForm','cardCostInput','cardAskInput','cardLotInput','cardPriceSave','cardPriceCancel',
+   'cardSalesLabel','cardSales'
   ].forEach(function(id){ el[id] = document.getElementById(id); });
+
+  // ---------- v17: money + platform helpers ----------
+  var PLATFORMS = ['eBay', 'Facebook', 'Vinted', 'In person', 'Other'];
+  // '' for blank, a number for "12.5" / "$1,200", null if it isn't a valid price.
+  function parseMoney(v){
+    var t = String(v == null ? '' : v).replace(/[$,\s]/g, '');
+    if (!t) return '';
+    if (!/^\d*\.?\d+$/.test(t) && !/^\d+\.$/.test(t)) return null;
+    var n = Number(t);
+    return (isFinite(n) && n >= 0) ? Math.round(n * 100) / 100 : null;
+  }
+  function fmtMoney(n){
+    if (n === '' || n == null || !isFinite(Number(n))) return '';
+    var v = Number(n);
+    return (v < 0 ? '-$' : '$') + Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  function lastPlatform(){ try { return localStorage.getItem('wh_last_platform') || ''; } catch(e) { return ''; } }
+  function rememberPlatform(p){ try { if (p) localStorage.setItem('wh_last_platform', p); } catch(e) {} }
+  function fillPlatforms(sel){
+    sel.innerHTML = '';
+    var blank = document.createElement('option');
+    blank.value = ''; blank.textContent = 'Sold on…';
+    sel.appendChild(blank);
+    PLATFORMS.forEach(function(p){ var o = document.createElement('option'); o.value = p; o.textContent = p; sel.appendChild(o); });
+    sel.value = PLATFORMS.indexOf(lastPlatform()) !== -1 ? lastPlatform() : '';
+  }
+  fillPlatforms(el.qtyPlatform);
+  fillPlatforms(el.cardSoldPlatform);
 
   el.versionTag.textContent = 'v' + APP_VERSION;
   el.settingsVersionText.textContent = 'v' + APP_VERSION;
@@ -1192,6 +1259,9 @@
     el.productResultView.hidden = true;
     el.productFormView.hidden = false;
     el.productNameInput.value = '';
+    el.productCostInput.value = '';
+    el.productAskInput.value = '';
+    try { el.productLotInput.value = localStorage.getItem('wh_last_lot') || ''; } catch(e) { el.productLotInput.value = ''; }
     el.productGenerateBtn.disabled = false;
     el.productGenerateBtn.textContent = 'Generate Code & Register';
     setTimeout(function(){ try { el.productNameInput.focus(); } catch(e){} }, 30);
@@ -1230,12 +1300,16 @@
     var name = el.productNameInput.value.trim();
     if (!name) { toast('Enter a product name first'); return; }
     if (!config.webAppUrl) { toast('No Google Sheet connected yet — add the connection above first.'); return; }
+    var pCost = parseMoney(el.productCostInput.value), pAsk = parseMoney(el.productAskInput.value);
+    if (pCost === null || pAsk === null) { toast('Prices must be numbers, like 12.50 — or leave them blank.'); return; }
+    var pLot = el.productLotInput.value.trim();
+    try { localStorage.setItem('wh_last_lot', pLot); } catch(e) {}
     el.productGenerateBtn.disabled = true;
     el.productGenerateBtn.textContent = 'Generating…';
     fetch(config.webAppUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ op: 'addProduct', name: name, scannedBy: scannerName || 'Unknown', timestamp: Date.now() })
+      body: JSON.stringify({ op: 'addProduct', name: name, cost: pCost, askingPrice: pAsk, lot: pLot, scannedBy: scannerName || 'Unknown', timestamp: Date.now() })
     }).then(function(res){ return res.json(); })
       .then(function(resp){
         el.productGenerateBtn.disabled = false;
@@ -1606,13 +1680,14 @@
   // the product you're selling isn't necessarily wherever you're currently
   // scanning into, since Sold finds it via lookup rather than requiring you
   // to be standing at that shelf.
-  function submitScanEvent(mode, productCode, quantity, location){
+  function submitScanEvent(mode, productCode, quantity, location, sale){
     var action = mode === 'add' ? 'add' : 'remove';
     var payload = {
       op: 'scanEvent',
       productCode: productCode, location: location || activeLocation, action: action,
       quantity: quantity, scannedBy: scannerName || 'Unknown', timestamp: Date.now()
     };
+    if (sale) { payload.salePrice = sale.salePrice; payload.platform = sale.platform; }
     return timedPost(payload);
   }
 
@@ -2088,6 +2163,9 @@
     }
     el.qtyInput.value = '1';
     el.qtyInput.max = (mode === 'sold' && typeof availableQty === 'number') ? String(availableQty) : '';
+    el.qtySaleWrap.hidden = mode !== 'sold';
+    el.qtySalePrice.value = '';
+    fillPlatforms(el.qtyPlatform);
     el.qtyConfirmBtn.disabled = false;
     el.qtyConfirmBtn.textContent = 'Confirm';
     el.viewfinder.hidden = true;
@@ -2128,12 +2206,19 @@
     if (mode === 'sold' && typeof pendingScan.availableQty === 'number') {
       n = Math.min(n, pendingScan.availableQty);
     }
+    var sale = null;
+    if (mode === 'sold') {
+      var sp = parseMoney(el.qtySalePrice.value);
+      if (sp === null) { toast('Sold price must be a number, like 24.99 — or leave it blank.'); return; }
+      sale = { salePrice: sp, platform: el.qtyPlatform.value };
+      rememberPlatform(sale.platform);
+    }
     el.qtyConfirmBtn.disabled = true;
     el.qtyConfirmBtn.textContent = 'Saving…';
     // Sold records against the location the lookup resolved to (soldFrom),
     // not whatever's currently active — Add still uses activeLocation,
     // handled by submitScanEvent's own default when no location is passed.
-    submitScanEvent(mode === 'sold' ? 'remove' : 'add', productCode, n, mode === 'sold' ? soldFrom : null).then(function(resp){
+    submitScanEvent(mode === 'sold' ? 'remove' : 'add', productCode, n, mode === 'sold' ? soldFrom : null, sale).then(function(resp){
       closeQuantityPrompt();
       // Resume scanning immediately either way — a rejected or failed scan
       // just means the user tries again (same code or a different one),
@@ -2158,7 +2243,7 @@
         if (mode === 'add') {
           setScanStatus('Added ' + n + ' ' + label + ' — now ' + resp.newQuantity + ' at ' + L(loc) + '.', 'ok');
         } else {
-          setScanStatus('Sold ' + n + ' ' + label + ' from ' + L(loc) + ' — ' +
+          setScanStatus('Sold ' + n + ' ' + label + ' from ' + L(loc) + (sale && sale.salePrice !== '' ? ' for ' + fmtMoney(sale.salePrice) : '') + ' — ' +
             (resp.newQuantity > 0 ? resp.newQuantity + ' left there.' : 'none left there.'), 'ok');
           openShipOverlay({ productCode: productCode, productName: resp.productName || '', quantity: n, soldFrom: loc, resumeMode: 'sold' });
         }
@@ -2853,6 +2938,10 @@
     el.cardFixWrap.hidden = true;
     el.cardSoldWrap.hidden = true;
     el.cardSoldBtn.hidden = true;
+    el.cardPriceWrap.hidden = true;
+    el.cardPriceForm.hidden = true;
+    el.cardSalesLabel.hidden = true;
+    el.cardSales.innerHTML = '';
     el.actOverlay.hidden = false;
     loadProductCard(evt.productCode);
   }
@@ -2905,6 +2994,18 @@
         el.cardFixBtn.hidden = false;
         el.cardSoldBtn.hidden = !cardLocations.length;
         cardProductName = d.name || '';
+        cardPrices = { cost: d.cost === undefined ? '' : d.cost, askingPrice: d.askingPrice === undefined ? '' : d.askingPrice, lot: d.lot || '' };
+        renderCardPrices();
+        el.cardPriceWrap.hidden = false;
+        el.cardSales.innerHTML = '';
+        (d.sales || []).forEach(function(sl){
+          var main = (sl.salePrice !== '' ? fmtMoney(sl.salePrice) : 'No price entered') + (sl.platform ? ' on ' + sl.platform : '') +
+            (Number(sl.quantity) > 1 ? ' (' + sl.quantity + ' units)' : '') + (sl.status ? ' — ' + sl.status : '');
+          var sub = fullDate(Number(sl.timestamp)) + ' · ' + (sl.soldBy || '') +
+            (sl.profit !== '' && sl.profit !== undefined ? ' · profit ' + fmtMoney(sl.profit) : '');
+          el.cardSales.appendChild(cardRow(main, sub));
+        });
+        el.cardSalesLabel.hidden = !(d.sales && d.sales.length);
         (d.history || []).forEach(function(h){
           el.cardHistory.appendChild(cardRow(histLabel(h), fullDate(Number(h.timestamp)) + ' · ' + (h.scannedBy || '')));
         });
@@ -3077,6 +3178,44 @@
   }
 
 
+  // ---------- prices on the product card (v17, 2026-12-11) ----------
+  var cardPrices = { cost: '', askingPrice: '', lot: '' };
+  function renderCardPrices(){
+    var parts = [];
+    parts.push('Cost: ' + (cardPrices.cost !== '' ? fmtMoney(cardPrices.cost) : '—'));
+    parts.push('Asking: ' + (cardPrices.askingPrice !== '' ? fmtMoney(cardPrices.askingPrice) : '—'));
+    parts.push('Lot: ' + (cardPrices.lot || '—'));
+    el.cardPriceText.textContent = parts.join(' · ');
+  }
+  el.cardPriceEditBtn.addEventListener('click', function(){
+    el.cardCostInput.value = cardPrices.cost !== '' ? Number(cardPrices.cost).toFixed(2) : '';
+    el.cardAskInput.value = cardPrices.askingPrice !== '' ? Number(cardPrices.askingPrice).toFixed(2) : '';
+    el.cardLotInput.value = cardPrices.lot || '';
+    el.cardPriceEditBtn.hidden = true;
+    el.cardPriceForm.hidden = false;
+  });
+  el.cardPriceCancel.addEventListener('click', function(){ el.cardPriceForm.hidden = true; el.cardPriceEditBtn.hidden = false; });
+  el.cardPriceSave.addEventListener('click', function(){
+    if (!actEvt) return;
+    var c = parseMoney(el.cardCostInput.value), a = parseMoney(el.cardAskInput.value);
+    if (c === null || a === null) { toast('Prices must be numbers, like 12.50 — or leave them blank.'); return; }
+    var code = actEvt.productCode;
+    el.cardPriceSave.disabled = true; el.cardPriceSave.textContent = 'Saving…';
+    timedPost({ op: 'setProductInfo', productCode: code, cost: c, askingPrice: a, lot: el.cardLotInput.value.trim(), scannedBy: scannerName || 'Unknown' })
+      .then(function(r){
+        el.cardPriceSave.disabled = false; el.cardPriceSave.textContent = 'Save prices';
+        if (r && r.ok) {
+          if (!actEvt || actEvt.productCode !== code) return;
+          cardPrices = { cost: r.cost, askingPrice: r.askingPrice, lot: r.lot || '' };
+          renderCardPrices();
+          el.cardPriceForm.hidden = true; el.cardPriceEditBtn.hidden = false;
+          toast('Prices saved');
+        } else {
+          toast((r && r.message) || 'Could not save prices — try again.');
+        }
+      });
+  });
+
   // ---------- Mark Sold from the product card (v16, 2026-12-11) ----------
   // For items that were sold but never scanned: find the product, tap Mark
   // Sold, pick the shelf + how many. It's recorded exactly like a scanned
@@ -3103,6 +3242,9 @@
       el.cardSoldLoc.appendChild(o);
     });
     el.cardSoldQty.value = '1';
+    el.cardSoldPrice.value = '';
+    el.cardSoldPrice.placeholder = 'Sold for ($ total)' + ((cardPrices.askingPrice !== '' && cardPrices.askingPrice != null) ? ' — asking ' + fmtMoney(cardPrices.askingPrice) : '');
+    fillPlatforms(el.cardSoldPlatform);
     clampSoldQty();
     el.cardFixWrap.hidden = true;
     el.cardSoldBtn.hidden = true;
@@ -3121,9 +3263,13 @@
     var loc = el.cardSoldLoc.value;
     var n = parseInt(el.cardSoldQty.value, 10) || 1;
     var name = cardProductName || actEvt.productName || '';
+    var price = parseMoney(el.cardSoldPrice.value);
+    if (price === null) { toast('Sold price must be a number, like 24.99 — or leave it blank.'); return; }
+    var platform = el.cardSoldPlatform.value;
+    rememberPlatform(platform);
     el.cardSoldSave.disabled = true; el.cardSoldSave.textContent = 'Saving…';
     timedPost({ op: 'scanEvent', productCode: code, location: loc, action: 'remove', quantity: n,
-      scannedBy: scannerName || 'Unknown', timestamp: Date.now() })
+      salePrice: price, platform: platform, scannedBy: scannerName || 'Unknown', timestamp: Date.now() })
       .then(function(resp){
         el.cardSoldSave.disabled = false; el.cardSoldSave.textContent = 'Confirm sale';
         if (resp && resp.ok) {
