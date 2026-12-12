@@ -9,8 +9,9 @@ Barcode/location scanner for Canvasback's warehouse inventory. Owner: Steve (Git
 
 ## Layout
 - `index.html` is the live app: one self-contained file (HTML, CSS, JS). Make changes here.
-- `icons/` holds the app icons; `manifest.json` makes it installable on phones. `icon/` is an older duplicate.
-- `index_1.html` … `index_10.html` and `index.html.html` are old saved versions from manual uploads. Leave them alone unless Steve asks to clean them up.
+- `icons/` holds the app icons; `manifest.json` makes it installable on phones; `version.json` drives the in-app update check (keep it equal to `APP_VERSION` in index.html).
+- `Code.gs` is a copy of the Apps Script backend for reference; the live copy runs in Google Apps Script.
+- Old saved copies (`index_N.html`, `icon/`, `optimus-v2/`) were removed on 2026-12-12; they remain in git history.
 
 ## Data
 - Scans are sent to a **Google Apps Script web app** (`config.webAppUrl`, saved in the browser as `wh_config_url`), which writes to a Google Sheet. Actions used: `?action=recent`, `?action=recentProducts`, and POSTs for new scans.
