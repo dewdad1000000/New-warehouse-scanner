@@ -378,6 +378,11 @@
   .ship-grid input{width:100%;}
   .ship-grid select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-size:.95rem;}
   .sale-fields{margin:10px 0 4px;}
+  /* v18: Where Listed chips — big enough to tap with a thumb */
+  .listed-chips{display:flex;flex-wrap:wrap;gap:8px;}
+  .listed-chips .chip{min-height:44px;padding:10px 14px;}
+  .listed-chips .chip b{font-family:var(--font-mono);margin-right:6px;}
+  .listed-tag{font-family:var(--font-mono);font-weight:600;color:var(--text);}
   .ship-section{border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;}
   .ship-section summary{font-weight:700;cursor:pointer;}
   .ship-preview{display:block;margin:0 auto;width:160px;height:240px;border:1px solid var(--border);border-radius:6px;background:#fff;}
@@ -493,6 +498,9 @@
         <p class="field-label">Product name</p>
         <input id="productNameInput" placeholder="e.g. Phone Case - Black" autocomplete="off" />
         <!-- v17: optional prices + lot (can also be filled in later on the product card) -->
+        <!-- v18: required before a code / label can be made -->
+        <p class="field-label">Where Listed? <span class="muted small">(required — pick every place it's posted)</span></p>
+        <div id="productListedChips" class="listed-chips"></div>
         <p class="field-label">Optional — cost, asking price, lot</p>
         <div class="ship-grid">
           <input id="productCostInput" inputmode="decimal" placeholder="Our cost ($ each)" autocomplete="off">
@@ -506,6 +514,7 @@
         <p class="muted small">New product registered:</p>
         <p class="location-code" id="productResultCode" style="font-size:1.7rem;"></p>
         <p id="productResultName" class="muted small"></p>
+        <p id="productResultListed" class="muted small"></p>
         <img id="productResultQr" class="qr-image" alt="QR code for this product — optional, for screenshotting or printing directly" onerror="this.style.display='none'" onload="this.style.display='block'" />
         <p class="muted small">Type the code above into your label maker, or screenshot the QR code if that's easier.</p>
         <!-- 2026-11-26: registering a code no longer puts it in inventory by
@@ -629,16 +638,19 @@
 
       <!-- v17: prices on the product card -->
       <div id="cardPriceWrap" class="ship-section" hidden>
-        <p style="font-weight:700;">Prices</p>
+        <p style="font-weight:700;">Prices &amp; listings</p>
+        <p class="small" id="cardListedText"></p>
         <p class="muted small" id="cardPriceText"></p>
-        <button id="cardPriceEditBtn" class="secondary-btn full" type="button">✏️ Edit prices</button>
+        <button id="cardPriceEditBtn" class="secondary-btn full" type="button">✏️ Edit prices &amp; listings</button>
         <div id="cardPriceForm" hidden>
           <div class="ship-grid">
             <input id="cardCostInput" inputmode="decimal" placeholder="Our cost ($ each)" autocomplete="off">
             <input id="cardAskInput" inputmode="decimal" placeholder="Asking price ($)" autocomplete="off">
             <input class="span2" id="cardLotInput" placeholder="Lot" autocomplete="off">
           </div>
-          <button id="cardPriceSave" class="primary-btn full" type="button" style="margin-top:8px;">Save prices</button>
+          <p class="field-label">Where Listed? <span class="muted small">(pick at least one)</span></p>
+          <div id="cardListedChips" class="listed-chips"></div>
+          <button id="cardPriceSave" class="primary-btn full" type="button" style="margin-top:8px;">Save</button>
           <button id="cardPriceCancel" class="secondary-btn full" type="button">Cancel</button>
         </div>
       </div>
@@ -770,7 +782,7 @@
     <section class="search-block" id="searchBlock">
       <h2 class="search-title">Find a product</h2>
       <div class="search-row">
-        <input id="searchInput" type="search" enterkeyhint="search" autocomplete="off" placeholder="SKU, description, or shelf (L 2D3)">
+        <input id="searchInput" type="search" enterkeyhint="search" autocomplete="off" placeholder="SKU, description, shelf (L 2D3) or GE/AE/AF/AV">
         <button id="searchBtn" class="search-go" type="button" aria-label="Search">🔍</button>
       </div>
       <button id="lookupBtn" class="secondary-btn full" type="button">📷 Scan a product label instead</button>
@@ -834,7 +846,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 17;
+  var APP_VERSION = 18;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -913,11 +925,46 @@
    'cardSoldBtn','cardSoldWrap','cardSoldLoc','cardSoldMinus','cardSoldQty','cardSoldPlus','cardSoldHint','cardSoldSave','cardSoldCancel',
    'productCostInput','productAskInput','productLotInput','qtySaleWrap','qtySalePrice','qtyPlatform','cardSoldPrice','cardSoldPlatform',
    'cardPriceWrap','cardPriceText','cardPriceEditBtn','cardPriceForm','cardCostInput','cardAskInput','cardLotInput','cardPriceSave','cardPriceCancel',
-   'cardSalesLabel','cardSales'
+   'cardSalesLabel','cardSales',
+   'productListedChips','productResultListed','cardListedText','cardListedChips'
   ].forEach(function(id){ el[id] = document.getElementById(id); });
 
   // ---------- v17: money + platform helpers ----------
-  var PLATFORMS = ['eBay', 'Facebook', 'Vinted', 'In person', 'Other'];
+  // v18: selling accounts ("Where Listed"). Code → name. Keep in step with
+  // LISTING_CODES in Code.gs. The SKU never changes; these are stored in the
+  // Products tab's "Where Listed" column and printed small on the label.
+  var LISTING_CODES = [['GE', "Aaron's eBay"], ['AE', "April's eBay"], ['AF', "April's Facebook"], ['AV', "April's Vinted"]];
+  function listingName(code){ for (var i = 0; i < LISTING_CODES.length; i++) if (LISTING_CODES[i][0] === code) return LISTING_CODES[i][1]; return code; }
+  function listedArray(s){ return String(s || '').toUpperCase().split(/[\s,;]+/).filter(function(x){ return x; }); }
+  function buildListingChips(container, selected){
+    var sel = listedArray(Array.isArray(selected) ? selected.join(',') : selected);
+    container.innerHTML = '';
+    LISTING_CODES.forEach(function(pair){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (sel.indexOf(pair[0]) !== -1 ? ' selected' : '');
+      b.setAttribute('data-code', pair[0]);
+      b.setAttribute('aria-pressed', sel.indexOf(pair[0]) !== -1 ? 'true' : 'false');
+      b.innerHTML = '<b></b><span></span>';
+      b.querySelector('b').textContent = pair[0];
+      b.querySelector('span').textContent = pair[1];
+      b.addEventListener('click', function(){
+        var on = !b.classList.contains('selected');
+        b.classList.toggle('selected', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      container.appendChild(b);
+    });
+  }
+  function chosenListings(container){
+    return Array.prototype.map.call(container.querySelectorAll('.chip.selected'), function(b){ return b.getAttribute('data-code'); });
+  }
+  function listedText(s){
+    var a = listedArray(s);
+    return a.length ? a.map(function(c){ return c + ' (' + listingName(c) + ')'; }).join(', ') : '';
+  }
+  // Sales "Platform" = which account sold it.
+  var PLATFORMS = LISTING_CODES.map(function(p){ return p[1] + ' (' + p[0] + ')'; }).concat(['In person', 'Other']);
   // '' for blank, a number for "12.5" / "$1,200", null if it isn't a valid price.
   function parseMoney(v){
     var t = String(v == null ? '' : v).replace(/[$,\s]/g, '');
@@ -933,13 +980,19 @@
   }
   function lastPlatform(){ try { return localStorage.getItem('wh_last_platform') || ''; } catch(e) { return ''; } }
   function rememberPlatform(p){ try { if (p) localStorage.setItem('wh_last_platform', p); } catch(e) {} }
-  function fillPlatforms(sel){
+  function fillPlatforms(sel, listedOn){
     sel.innerHTML = '';
     var blank = document.createElement('option');
     blank.value = ''; blank.textContent = 'Sold on…';
     sel.appendChild(blank);
     PLATFORMS.forEach(function(p){ var o = document.createElement('option'); o.value = p; o.textContent = p; sel.appendChild(o); });
     sel.value = PLATFORMS.indexOf(lastPlatform()) !== -1 ? lastPlatform() : '';
+    // v18: listed on exactly one account → that's almost certainly where it sold.
+    var l = listedArray(listedOn);
+    if (l.length === 1) {
+      var guess = listingName(l[0]) + ' (' + l[0] + ')';
+      if (PLATFORMS.indexOf(guess) !== -1) sel.value = guess;
+    }
   }
   fillPlatforms(el.qtyPlatform);
   fillPlatforms(el.cardSoldPlatform);
@@ -1261,6 +1314,7 @@
     el.productNameInput.value = '';
     el.productCostInput.value = '';
     el.productAskInput.value = '';
+    buildListingChips(el.productListedChips, []);
     try { el.productLotInput.value = localStorage.getItem('wh_last_lot') || ''; } catch(e) { el.productLotInput.value = ''; }
     el.productGenerateBtn.disabled = false;
     el.productGenerateBtn.textContent = 'Generate Code & Register';
@@ -1273,9 +1327,11 @@
   // Another" starts a fresh one.
   var lastNewProduct = null;
   try { lastNewProduct = JSON.parse(localStorage.getItem('wh_last_new_product') || 'null'); } catch(e) {}
-  function showProductResult(code, name){
+  function showProductResult(code, name, listedOn){
     el.productResultCode.textContent = code;
     el.productResultName.textContent = name;
+    el.productResultListed.textContent = listedOn ? 'Listed on: ' + listedText(listedOn) : '';
+    el.productResultView.setAttribute('data-listed', listedOn || '');
     el.productResultQr.src = qrImageUrl(code);
     el.productFormView.hidden = true;
     el.productResultView.hidden = false;
@@ -1284,7 +1340,7 @@
   }
   function openProductOverlay(){
     if (lastNewProduct && Date.now() - lastNewProduct.at < 30 * 60 * 1000) {
-      showProductResult(lastNewProduct.code, lastNewProduct.name);
+      showProductResult(lastNewProduct.code, lastNewProduct.name, lastNewProduct.listedOn || '');
     } else {
       showProductForm();
     }
@@ -1300,6 +1356,8 @@
     var name = el.productNameInput.value.trim();
     if (!name) { toast('Enter a product name first'); return; }
     if (!config.webAppUrl) { toast('No Google Sheet connected yet — add the connection above first.'); return; }
+    var pListed = chosenListings(el.productListedChips);
+    if (!pListed.length) { toast('Pick where it\'s listed first (Where Listed?).'); return; }
     var pCost = parseMoney(el.productCostInput.value), pAsk = parseMoney(el.productAskInput.value);
     if (pCost === null || pAsk === null) { toast('Prices must be numbers, like 12.50 — or leave them blank.'); return; }
     var pLot = el.productLotInput.value.trim();
@@ -1309,17 +1367,18 @@
     fetch(config.webAppUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ op: 'addProduct', name: name, cost: pCost, askingPrice: pAsk, lot: pLot, scannedBy: scannerName || 'Unknown', timestamp: Date.now() })
+      body: JSON.stringify({ op: 'addProduct', name: name, cost: pCost, askingPrice: pAsk, lot: pLot, listedOn: pListed, scannedBy: scannerName || 'Unknown', timestamp: Date.now() })
     }).then(function(res){ return res.json(); })
       .then(function(resp){
         el.productGenerateBtn.disabled = false;
         el.productGenerateBtn.textContent = 'Generate Code & Register';
         if (resp && resp.ok) {
-          lastNewProduct = { code: resp.productCode, name: resp.name, at: Date.now() };
+          var savedListed = resp.listedOn !== undefined ? resp.listedOn : pListed.join(', ');
+          lastNewProduct = { code: resp.productCode, name: resp.name, listedOn: savedListed, at: Date.now() };
           try { localStorage.setItem('wh_last_new_product', JSON.stringify(lastNewProduct)); } catch(e) {}
           // v6: if a shelf is already set, offer to stage the new product
           // right there (scan its new label to place it) — or pick another.
-          showProductResult(resp.productCode, resp.name);
+          showProductResult(resp.productCode, resp.name, savedListed);
           loadRecentProducts();
           toast('Registered ' + resp.productCode);
         } else {
@@ -1533,7 +1592,7 @@
   // (generated locally — see the qrcode-generator script tags above, no
   // network call needed) on the left, the product code in bold to the
   // right, matching Steve's sample label.
-  function renderLabelCanvas(code){
+  function renderLabelCanvas(code, listedOn){
     var visualW = LABEL_LENGTH_PX, visualH = LABEL_WIDTH_PX;
     var canvas = document.createElement('canvas');
     canvas.width = visualW;
@@ -1567,13 +1626,24 @@
     ctx.fillStyle = '#000';
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    var fontSize = Math.floor(visualH * 0.55);
+    // v18: Where Listed codes in smaller type under the SKU.
+    var codesLine = listedArray(listedOn).join(' ');
+    var fontSize = Math.floor(visualH * (codesLine ? 0.42 : 0.55));
     ctx.font = 'bold ' + fontSize + 'px monospace';
     while (fontSize > 8 && ctx.measureText(code).width > textWidth) {
       fontSize -= 1;
       ctx.font = 'bold ' + fontSize + 'px monospace';
     }
-    ctx.fillText(code, textLeft, visualH / 2);
+    ctx.fillText(code, textLeft, codesLine ? visualH * 0.34 : visualH / 2);
+    if (codesLine) {
+      var small = Math.floor(visualH * 0.24);
+      ctx.font = 'bold ' + small + 'px monospace';
+      while (small > 8 && ctx.measureText(codesLine).width > textWidth) {
+        small -= 1;
+        ctx.font = 'bold ' + small + 'px monospace';
+      }
+      ctx.fillText(codesLine, textLeft, visualH * 0.76);
+    }
     return canvas;
   }
 
@@ -1640,7 +1710,7 @@
     setTimeout(function(){ t.remove(); }, 9000);
   }
 
-  function printToLabelPrinter(code){
+  function printToLabelPrinter(code, listedOn){
     if (!webBluetoothSupported()) {
       toast('This browser can\'t print directly — open this app in Chrome on an Android phone.');
       return;
@@ -1648,7 +1718,7 @@
     setPrinterStatus('Connecting…', '');
     ensurePrinterConnected().then(function(characteristic){
       setPrinterStatus('Printing…', '');
-      var canvas = renderLabelCanvas(code);
+      var canvas = renderLabelCanvas(code, listedOn);
       var bitmap = canvasToTsplBitmap(canvas);
       var buffer = buildTsplBuffer(bitmap);
       return writeInChunks(characteristic, buffer);
@@ -1667,7 +1737,7 @@
   el.printTestLabelBtn.addEventListener('click', function(){ printToLabelPrinter('TEST0001'); });
   el.printProductLabelBtn.addEventListener('click', function(){
     var code = el.productResultCode.textContent;
-    if (code) printToLabelPrinter(code);
+    if (code) printToLabelPrinter(code, el.productResultView.getAttribute('data-listed') || '');
   });
 
   // ---------- submitting an add/remove event ----------
@@ -2151,9 +2221,9 @@
   // resolvedLocation/availableQty are only meaningful for 'sold', where the
   // product's current location was just found by beginSoldLookup rather
   // than being wherever's currently active.
-  function openQuantityPrompt(mode, productCode, resolvedLocation, availableQty){
+  function openQuantityPrompt(mode, productCode, resolvedLocation, availableQty, listedOn){
     pauseScan();
-    pendingScan = { mode: mode, productCode: productCode, resolvedLocation: resolvedLocation || '', availableQty: availableQty };
+    pendingScan = { mode: mode, productCode: productCode, resolvedLocation: resolvedLocation || '', availableQty: availableQty, listedOn: listedOn || '' };
     el.qtyActionLabel.textContent = mode === 'add' ? 'Add Stock' : 'Sold';
     el.qtyProductCode.textContent = productCode;
     if (mode === 'sold') {
@@ -2165,7 +2235,7 @@
     el.qtyInput.max = (mode === 'sold' && typeof availableQty === 'number') ? String(availableQty) : '';
     el.qtySaleWrap.hidden = mode !== 'sold';
     el.qtySalePrice.value = '';
-    fillPlatforms(el.qtyPlatform);
+    fillPlatforms(el.qtyPlatform, listedOn);
     el.qtyConfirmBtn.disabled = false;
     el.qtyConfirmBtn.textContent = 'Confirm';
     el.viewfinder.hidden = true;
@@ -2537,10 +2607,10 @@
       if (locations.length > 1) {
         locations.sort(function(a, b){ return b.quantity - a.quantity; });
         openLocationPicker('sold', productCode, locations, function(loc){
-          openQuantityPrompt('sold', productCode, loc.location, loc.quantity);
+          openQuantityPrompt('sold', productCode, loc.location, loc.quantity, resp.listedOn);
         });
       } else if (locations.length === 1) {
-        openQuantityPrompt('sold', productCode, locations[0].location, locations[0].quantity);
+        openQuantityPrompt('sold', productCode, locations[0].location, locations[0].quantity, resp.listedOn);
       } else {
         flashBad();
         vibrate([40, 70, 40]);
@@ -2994,7 +3064,7 @@
         el.cardFixBtn.hidden = false;
         el.cardSoldBtn.hidden = !cardLocations.length;
         cardProductName = d.name || '';
-        cardPrices = { cost: d.cost === undefined ? '' : d.cost, askingPrice: d.askingPrice === undefined ? '' : d.askingPrice, lot: d.lot || '' };
+        cardPrices = { code: code, cost: d.cost === undefined ? '' : d.cost, askingPrice: d.askingPrice === undefined ? '' : d.askingPrice, lot: d.lot || '', listedOn: d.listedOn || '' };
         renderCardPrices();
         el.cardPriceWrap.hidden = false;
         el.cardSales.innerHTML = '';
@@ -3098,8 +3168,9 @@
   el.actPrintBtn.addEventListener('click', function(){
     if (!actEvt) return;
     var code = actEvt.productCode;
+    var listed = (cardPrices.code === code) ? cardPrices.listedOn : '';
     closeActionSheet();
-    printToLabelPrinter(code);
+    printToLabelPrinter(code, listed);
   });
   el.actCloseBtn.addEventListener('click', closeActionSheet);
   el.actCancelBtn.addEventListener('click', closeActionSheet);
@@ -3124,7 +3195,7 @@
     if (!d || !d.ok) { el.searchMeta.textContent = (d && d.message) || 'Could not search right now — check your connection.'; return; }
     var list = d.results || [];
     if (!list.length) { el.searchMeta.textContent = 'No products match "' + d.query + '".'; return; }
-    el.searchMeta.textContent = (d.shelf ? 'On shelf ' + L(d.shelf) + ': ' : '') +
+    el.searchMeta.textContent = (d.shelf ? 'On shelf ' + L(d.shelf) + ': ' : '') + (d.listing ? 'Listed on ' + listingName(d.listing) + ': ' : '') +
       (d.total > list.length ? 'Showing ' + list.length + ' of ' + d.total + ' matches — add more words to narrow it down.' : d.total + (d.total === 1 ? ' match' : ' matches')) + ' · tap one to open it';
     list.forEach(function(p){
       var li = document.createElement('li');
@@ -3136,6 +3207,7 @@
       li.querySelector('.feed-sub').textContent = locs.length
         ? locs.map(function(l){ return L(l.location) + ' (' + l.quantity + ')'; }).join(', ')
         : 'Not on any shelf right now';
+      if (p.listedOn) li.querySelector('.feed-sub').textContent += ' · Listed: ' + listedArray(p.listedOn).join(', ');
       li.addEventListener('click', function(){ openActionSheet({ productCode: p.productCode, productName: p.name, reprintOnly: true }); });
       el.searchResults.appendChild(li);
     });
@@ -3179,18 +3251,20 @@
 
 
   // ---------- prices on the product card (v17, 2026-12-11) ----------
-  var cardPrices = { cost: '', askingPrice: '', lot: '' };
+  var cardPrices = { code: '', cost: '', askingPrice: '', lot: '', listedOn: '' };
   function renderCardPrices(){
     var parts = [];
     parts.push('Cost: ' + (cardPrices.cost !== '' ? fmtMoney(cardPrices.cost) : '—'));
     parts.push('Asking: ' + (cardPrices.askingPrice !== '' ? fmtMoney(cardPrices.askingPrice) : '—'));
     parts.push('Lot: ' + (cardPrices.lot || '—'));
     el.cardPriceText.textContent = parts.join(' · ');
+    el.cardListedText.textContent = cardPrices.listedOn ? 'Listed on: ' + listedText(cardPrices.listedOn) : '⚠ Where Listed not set yet — tap Edit to add it.';
   }
   el.cardPriceEditBtn.addEventListener('click', function(){
     el.cardCostInput.value = cardPrices.cost !== '' ? Number(cardPrices.cost).toFixed(2) : '';
     el.cardAskInput.value = cardPrices.askingPrice !== '' ? Number(cardPrices.askingPrice).toFixed(2) : '';
     el.cardLotInput.value = cardPrices.lot || '';
+    buildListingChips(el.cardListedChips, cardPrices.listedOn);
     el.cardPriceEditBtn.hidden = true;
     el.cardPriceForm.hidden = false;
   });
@@ -3199,17 +3273,19 @@
     if (!actEvt) return;
     var c = parseMoney(el.cardCostInput.value), a = parseMoney(el.cardAskInput.value);
     if (c === null || a === null) { toast('Prices must be numbers, like 12.50 — or leave them blank.'); return; }
+    var listedNow = chosenListings(el.cardListedChips);
+    if (!listedNow.length) { toast('Pick at least one place it\'s listed.'); return; }
     var code = actEvt.productCode;
     el.cardPriceSave.disabled = true; el.cardPriceSave.textContent = 'Saving…';
-    timedPost({ op: 'setProductInfo', productCode: code, cost: c, askingPrice: a, lot: el.cardLotInput.value.trim(), scannedBy: scannerName || 'Unknown' })
+    timedPost({ op: 'setProductInfo', productCode: code, cost: c, askingPrice: a, lot: el.cardLotInput.value.trim(), listedOn: listedNow, scannedBy: scannerName || 'Unknown' })
       .then(function(r){
-        el.cardPriceSave.disabled = false; el.cardPriceSave.textContent = 'Save prices';
+        el.cardPriceSave.disabled = false; el.cardPriceSave.textContent = 'Save';
         if (r && r.ok) {
           if (!actEvt || actEvt.productCode !== code) return;
-          cardPrices = { cost: r.cost, askingPrice: r.askingPrice, lot: r.lot || '' };
+          cardPrices = { code: code, cost: r.cost, askingPrice: r.askingPrice, lot: r.lot || '', listedOn: r.listedOn || '' };
           renderCardPrices();
           el.cardPriceForm.hidden = true; el.cardPriceEditBtn.hidden = false;
-          toast('Prices saved');
+          toast('Saved');
         } else {
           toast((r && r.message) || 'Could not save prices — try again.');
         }
@@ -3244,7 +3320,7 @@
     el.cardSoldQty.value = '1';
     el.cardSoldPrice.value = '';
     el.cardSoldPrice.placeholder = 'Sold for ($ total)' + ((cardPrices.askingPrice !== '' && cardPrices.askingPrice != null) ? ' — asking ' + fmtMoney(cardPrices.askingPrice) : '');
-    fillPlatforms(el.cardSoldPlatform);
+    fillPlatforms(el.cardSoldPlatform, cardPrices.code === actEvt.productCode ? cardPrices.listedOn : '');
     clampSoldQty();
     el.cardFixWrap.hidden = true;
     el.cardSoldBtn.hidden = true;

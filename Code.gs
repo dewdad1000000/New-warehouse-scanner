@@ -18,6 +18,13 @@
  *      'moveStock') instead of a manual Remove-then-Add, so a move can't
  *      end up only half-done — see "MOVING STOCK" below
  *
+ * WHERE LISTED (v18, 2026-12-16)
+ * Products column I "Where Listed" holds the selling accounts an item is
+ * posted on, as codes separated by ", " (e.g. "AE, AF"). The SKU itself
+ * never changes. Codes live in LISTING_CODES below — add a new account there
+ * (and in index.html's LISTING_CODES) to offer it in the app. Sales rows now
+ * record which account sold the item (e.g. "April's eBay (AE)").
+ *
  * PRICES AND SALES (v17, 2026-12-11)
  * Products gets three new columns: F Cost, G Asking Price, H Lot (all
  * optional, typed in Add New Product or on the product card). A new "Sales"
@@ -169,12 +176,15 @@ const PRODUCTS_SHEET_NAME = 'Products';
 const CURRENT_SHEET_NAME = 'Current Locations';
 const HISTORY_SHEET_NAME = 'History';
 
-const PRODUCTS_HEADERS = ['Product Code', 'Name', 'Restock Level', 'Date Added', 'Total On Hand', 'Cost', 'Asking Price', 'Lot'];
+const PRODUCTS_HEADERS = ['Product Code', 'Name', 'Restock Level', 'Date Added', 'Total On Hand', 'Cost', 'Asking Price', 'Lot', 'Where Listed'];
+// v18: selling accounts. Code → name. Order = order shown in the app.
+const LISTING_CODES = { GE: "Aaron's eBay", AE: "April's eBay", AF: "April's Facebook", AV: "April's Vinted" };
+const LISTED_COL = 9;
 // v17: Sales tab — one row per sale. I (Profit) is a formula; K is "Undone" when the sale was undone.
 const SALES_SHEET_NAME = 'Sales';
 const SALES_HEADERS = ['Timestamp', 'Product Code', 'Product Name', 'Quantity', 'Sold From', 'Sale Price', 'Platform', 'Cost', 'Profit', 'Sold By', 'Status'];
 const MONEY_FORMAT = '$#,##0.00';
-const PLATFORMS = ['eBay', 'Facebook', 'Vinted', 'In person', 'Other'];
+const PLATFORMS = ["Aaron's eBay (GE)", "April's eBay (AE)", "April's Facebook (AF)", "April's Vinted (AV)", 'In person', 'Other'];
 const CURRENT_HEADERS = ['Product Code', 'Product Name', 'Location', 'Quantity', 'Last Updated By', 'Last Updated At'];
 const HISTORY_HEADERS = ['Timestamp', 'Product Code', 'Product Name', 'Action', 'Quantity', 'Location', 'New Total At Location', 'Scanned By'];
 
@@ -254,6 +264,7 @@ function setupSheet() {
   // v17: Cost + Asking Price as dollars, Lot as plain text.
   products.getRange(2, 6, TEXT_FORMAT_ROW_BUFFER, 2).setNumberFormat(MONEY_FORMAT);
   products.getRange(2, 8, TEXT_FORMAT_ROW_BUFFER, 1).setNumberFormat('@');
+  products.getRange(2, LISTED_COL, TEXT_FORMAT_ROW_BUFFER, 1).setNumberFormat('@');
   ensureSalesTab_(ss, true);
 
   // Backfill the Total On Hand formula onto every existing product row —
@@ -289,6 +300,7 @@ function setupSheet() {
   products.setColumnWidths(5, 1, 130);
   products.setColumnWidths(6, 2, 110);
   products.setColumnWidths(8, 1, 140);
+  products.setColumnWidths(LISTED_COL, 1, 140);
 
   current.setColumnWidths(1, 1, 140);
   current.setColumnWidths(2, 1, 200);
@@ -426,7 +438,7 @@ function doGet(e) {
     return jsonOutput_({ ok: true, pinSet: !!PropertiesService.getScriptProperties().getProperty(UNDO_PIN_PROP) });
   }
   if (action === 'productLocations') {
-    return jsonOutput_({ ok: true, locations: getProductLocations_(e) });
+    return jsonOutput_({ ok: true, locations: getProductLocations_(e), listedOn: getListedOn_(String((e.parameter.code) || '').trim()) });
   }
   if (action === 'senderInfo') {
     return jsonOutput_({ ok: true, sender: getSenderInfo_() });
@@ -657,6 +669,11 @@ function handleAddProduct_(body) {
     return jsonOutput_({ ok: false, error: 'bad_price', message: 'Prices must be numbers, like 12.50.' });
   }
   const lot = String(body.lot || '').trim();
+  const listed = parseListedOn_(body.listedOn);
+  if (listed === null) {
+    return jsonOutput_({ ok: false, error: 'bad_listing', message: 'Unknown "Where Listed" code.' });
+  }
+  ensureListedHeader_(products);
 
   const newRow = products.getLastRow() + 1;
   products.getRange(newRow, 1).setNumberFormat('@'); // plain text — keep leading zeros
@@ -665,11 +682,12 @@ function handleAddProduct_(body) {
   products.getRange(newRow, 8).setNumberFormat('@');
   products.getRange(newRow, 1, 1, 4).setValues([[productCode, name, '', timestamp]]);
   products.getRange(newRow, 5).setFormula(totalOnHandFormula_(newRow));
-  if (cost !== '' || asking !== '' || lot) {
-    products.getRange(newRow, 6, 1, 3).setValues([[cost, asking, lot]]);
+  if (cost !== '' || asking !== '' || lot || listed) {
+    products.getRange(newRow, LISTED_COL).setNumberFormat('@');
+    products.getRange(newRow, 6, 1, 4).setValues([[cost, asking, lot, listed]]);
   }
 
-  return jsonOutput_({ ok: true, productCode: productCode, name: name, cost: cost, askingPrice: asking, lot: lot });
+  return jsonOutput_({ ok: true, productCode: productCode, name: name, cost: cost, askingPrice: asking, lot: lot, listedOn: listed });
 }
 
 /**
@@ -1499,11 +1517,12 @@ function getProductInfo_(e) {
       });
     }
   }
-  const extra = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS).getRange(product.rowIndex, 6, 1, 3).getValues()[0];
+  const extra = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS).getRange(product.rowIndex, 6, 1, 4).getValues()[0];
   return {
     ok: true, productCode: code, name: product.name, locations: locations, history: out,
     cost: moneyOut_(extra[0]), askingPrice: moneyOut_(extra[1]), lot: String(extra[2] || ''),
-    sales: getProductSales_(ss, code, 20), platforms: PLATFORMS
+    sales: getProductSales_(ss, code, 20), platforms: PLATFORMS,
+    listedOn: String(extra[3] || ''), listingCodes: LISTING_CODES
   };
 }
 
@@ -1548,8 +1567,12 @@ function searchProducts_(e) {
   const raw = String((e && e.parameter && e.parameter.q) || '').trim();
   if (!raw) return { ok: true, query: raw, results: [] };
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const products = readCols_(getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS), 2);
+  const productsSheet = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS);
+  const products = readCols_(productsSheet, 2);
+  const listedCol = products.length ? productsSheet.getRange(1, LISTED_COL, products.length, 1).getValues() : [];
   const current = readCols_(getOrCreateSheet_(ss, CURRENT_SHEET_NAME, CURRENT_HEADERS), 4);
+  // v18: a listing code on its own ("AE") → everything listed there.
+  const listingQuery = LISTING_CODES.hasOwnProperty(raw.toUpperCase()) ? raw.toUpperCase() : '';
 
   // Where every product is right now: code → [{location, quantity}]
   const where = {};
@@ -1572,21 +1595,26 @@ function searchProducts_(e) {
     if (!code) continue;
     const name = String(products[i][1] || '');
     const locs = where[code.toUpperCase()] || [];
+    const listedOn = String((listedCol[i] && listedCol[i][0]) || '');
     let hit = false, exact = false;
+    if (listingQuery) {
+      if (listedCodes_(listedOn).indexOf(listingQuery) !== -1) results.push({ productCode: code, name: name, locations: locs, exact: false, listedOn: listedOn });
+      continue;
+    }
     if (shelf && locs.some(function(l){ return l.location.toUpperCase() === shelf; })) hit = true;
     if (!hit) {
       const hay = (code + ' ' + name).toLowerCase();
       hit = tokens.every(function(t){ return hay.indexOf(t) !== -1; });
       exact = hit && codesMatch_(code.toUpperCase(), raw.toUpperCase());
     }
-    if (hit) results.push({ productCode: code, name: name, locations: locs, exact: exact });
+    if (hit) results.push({ productCode: code, name: name, locations: locs, exact: exact, listedOn: listedOn });
   }
   results.sort(function(a, b){
     if (a.exact !== b.exact) return a.exact ? -1 : 1;
     return a.productCode < b.productCode ? -1 : (a.productCode > b.productCode ? 1 : 0);
   });
   const total = results.length;
-  return { ok: true, query: raw, shelf: shelf || '', total: total, results: results.slice(0, 50) };
+  return { ok: true, query: raw, shelf: shelf || '', listing: listingQuery, total: total, results: results.slice(0, 50) };
 }
 
 // ============================================================
@@ -1609,6 +1637,45 @@ function moneyOut_(v) {
   if (v === '' || v === null || v === undefined) return '';
   const n = Number(v);
   return isFinite(n) ? n : '';
+}
+
+/**
+ * v18: "AE, af" / ["AE","AF"] → "AE, AF" (known codes, LISTING_CODES order,
+ * no repeats). '' when nothing was sent; null if any code is unknown.
+ */
+function parseListedOn_(v) {
+  if (v === undefined || v === null) return '';
+  const parts = (Array.isArray(v) ? v : String(v).split(/[\s,;]+/))
+    .map(function(x){ return String(x || '').trim().toUpperCase(); })
+    .filter(function(x){ return x; });
+  for (let i = 0; i < parts.length; i++) {
+    if (!LISTING_CODES.hasOwnProperty(parts[i])) return null;
+  }
+  return Object.keys(LISTING_CODES).filter(function(c){ return parts.indexOf(c) !== -1; }).join(', ');
+}
+
+/** "AE, AF" → ['AE','AF'] */
+function listedCodes_(s) {
+  return String(s || '').toUpperCase().split(/[\s,;]+/).filter(function(x){ return x; });
+}
+
+/** Writes the "Where Listed" header the first time it's needed (no setupSheet run required). */
+function ensureListedHeader_(products) {
+  const h = products.getRange(1, LISTED_COL);
+  if (String(h.getValues()[0][0] || '').trim() !== 'Where Listed') {
+    h.setValues([['Where Listed']]);
+    h.setFontWeight('bold').setBackground('#1f2933').setFontColor('#ffffff');
+  }
+}
+
+/** The "Where Listed" codes for one product ('' if none / unknown product). */
+function getListedOn_(code) {
+  if (!code) return '';
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const products = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS);
+  const product = findProduct_(readCols_(products, 3), code);
+  if (!product) return '';
+  return String(products.getRange(product.rowIndex, LISTED_COL).getValues()[0][0] || '');
 }
 
 /** Creates (if missing) and formats the Sales tab. */
@@ -1707,7 +1774,7 @@ function handleSetProductInfo_(body) {
   const products = getOrCreateSheet_(ss, PRODUCTS_SHEET_NAME, PRODUCTS_HEADERS);
   const product = findProduct_(readCols_(products, 3), productCode);
   if (!product) return jsonOutput_({ ok: false, error: 'unknown_product', message: productCode + ' isn\'t a registered product.' });
-  const range = products.getRange(product.rowIndex, 6, 1, 3);
+  const range = products.getRange(product.rowIndex, 6, 1, 4);
   const vals = range.getValues()[0];
   if (body.cost !== undefined) {
     const c = parseMoney_(body.cost);
@@ -1720,11 +1787,17 @@ function handleSetProductInfo_(body) {
     vals[1] = a;
   }
   if (body.lot !== undefined) vals[2] = String(body.lot || '').trim();
+  if (body.listedOn !== undefined) {
+    const l = parseListedOn_(body.listedOn);
+    if (l === null) return jsonOutput_({ ok: false, error: 'bad_listing', message: 'Unknown "Where Listed" code.' });
+    vals[3] = l;
+    ensureListedHeader_(products);
+  }
   products.getRange(product.rowIndex, 6, 1, 2).setNumberFormat(MONEY_FORMAT);
-  products.getRange(product.rowIndex, 8).setNumberFormat('@');
+  products.getRange(product.rowIndex, 8, 1, 2).setNumberFormat('@');
   range.setValues([vals]);
   return jsonOutput_({ ok: true, message: 'Saved prices for ' + (product.name || productCode) + '.',
-    cost: moneyOut_(vals[0]), askingPrice: moneyOut_(vals[1]), lot: String(vals[2] || '') });
+    cost: moneyOut_(vals[0]), askingPrice: moneyOut_(vals[1]), lot: String(vals[2] || ''), listedOn: String(vals[3] || '') });
 }
 
 function jsonOutput_(obj) {
