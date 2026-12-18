@@ -524,6 +524,18 @@
         <button id="productPlaceBtn" class="primary-btn full" type="button">📍 Scan It Into a Location</button>
         <button id="productOtherLocBtn" class="secondary-btn full" type="button" hidden>📍 Use a Different Location</button>
         <button id="printProductLabelBtn" class="secondary-btn full" type="button">🖶 Print Label</button>
+        <!-- v19: printing a NEW product's label also records it on shelf L R2W -->
+        <div id="r2wWrap" class="ship-section" hidden>
+          <p style="font-weight:700;" id="r2wTitle">How many go into L R2W?</p>
+          <div class="qty-stepper">
+            <button id="r2wMinus" class="icon-btn" type="button" aria-label="Fewer">−</button>
+            <input id="r2wQty" type="number" inputmode="numeric" min="1" step="1" value="1" />
+            <button id="r2wPlus" class="icon-btn" type="button" aria-label="More">+</button>
+          </div>
+          <button id="r2wSave" class="primary-btn full" type="button">Save to L R2W</button>
+          <button id="r2wSkip" class="secondary-btn full" type="button">Not now</button>
+        </div>
+        <p class="status-row good" id="r2wDone" hidden></p>
         <button id="productAddAnotherBtn" class="secondary-btn full" type="button">Add Another</button>
         <button id="productDoneBtn" class="secondary-btn full" type="button">Done — I'll place it later</button>
       </div>
@@ -846,7 +858,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 18;
+  var APP_VERSION = 19;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -926,7 +938,8 @@
    'productCostInput','productAskInput','productLotInput','qtySaleWrap','qtySalePrice','qtyPlatform','cardSoldPrice','cardSoldPlatform',
    'cardPriceWrap','cardPriceText','cardPriceEditBtn','cardPriceForm','cardCostInput','cardAskInput','cardLotInput','cardPriceSave','cardPriceCancel',
    'cardSalesLabel','cardSales',
-   'productListedChips','productResultListed','cardListedText','cardListedChips'
+   'productListedChips','productResultListed','cardListedText','cardListedChips',
+   'r2wWrap','r2wTitle','r2wMinus','r2wQty','r2wPlus','r2wSave','r2wSkip','r2wDone'
   ].forEach(function(id){ el[id] = document.getElementById(id); });
 
   // ---------- v17: money + platform helpers ----------
@@ -1337,6 +1350,8 @@
     el.productResultView.hidden = false;
     el.productPlaceBtn.textContent = activeLocation ? ('📍 Scan It Into ' + L(activeLocation)) : '📍 Scan It Into a Location';
     el.productOtherLocBtn.hidden = !activeLocation;
+    el.r2wWrap.hidden = true;
+    renderR2wDone();
   }
   function openProductOverlay(){
     if (lastNewProduct && Date.now() - lastNewProduct.at < 30 * 60 * 1000) {
@@ -1737,7 +1752,56 @@
   el.printTestLabelBtn.addEventListener('click', function(){ printToLabelPrinter('TEST0001'); });
   el.printProductLabelBtn.addEventListener('click', function(){
     var code = el.productResultCode.textContent;
-    if (code) printToLabelPrinter(code, el.productResultView.getAttribute('data-listed') || '');
+    if (!code) return;
+    printToLabelPrinter(code, el.productResultView.getAttribute('data-listed') || '');
+    // v19 (Steve, 2026-12-18): printing a brand-new product's label also
+    // puts it on shelf R2W — ask how many, once. Printing again only prints.
+    if (lastNewProduct && lastNewProduct.code === code && !lastNewProduct.placedAt) {
+      el.r2wQty.value = '1';
+      el.r2wSave.disabled = false; el.r2wSave.textContent = 'Save to ' + L(AUTO_PLACE_LOCATION);
+      el.r2wTitle.textContent = 'How many go into ' + L(AUTO_PLACE_LOCATION) + '?';
+      el.r2wWrap.hidden = false;
+    }
+  });
+
+  // ---------- v19: new products go to shelf R2W when their label prints ----------
+  var AUTO_PLACE_LOCATION = 'R2W';
+  function renderR2wDone(){
+    var p = lastNewProduct;
+    var show = !!(p && p.placedAt && p.code === el.productResultCode.textContent);
+    el.r2wDone.hidden = !show;
+    if (show) el.r2wDone.textContent = '✓ ' + p.placedQty + ' saved to ' + L(p.placedAt) + '.';
+  }
+  function r2wStep(d){
+    var n = parseInt(el.r2wQty.value, 10);
+    if (!Number.isFinite(n)) n = 1;
+    el.r2wQty.value = String(Math.max(1, n + d));
+  }
+  el.r2wMinus.addEventListener('click', function(){ r2wStep(-1); });
+  el.r2wPlus.addEventListener('click', function(){ r2wStep(1); });
+  el.r2wSkip.addEventListener('click', function(){ el.r2wWrap.hidden = true; });
+  el.r2wSave.addEventListener('click', function(){
+    var p = lastNewProduct;
+    if (!p || p.placedAt) { el.r2wWrap.hidden = true; return; }
+    var n = parseInt(el.r2wQty.value, 10);
+    if (!Number.isFinite(n) || n < 1) { toast('Enter a quantity of at least 1'); return; }
+    el.r2wSave.disabled = true; el.r2wSave.textContent = 'Saving…';
+    submitScanEvent('add', p.code, n, AUTO_PLACE_LOCATION).then(function(resp){
+      el.r2wSave.disabled = false; el.r2wSave.textContent = 'Save to ' + L(AUTO_PLACE_LOCATION);
+      if (resp && resp.ok) {
+        p.placedAt = AUTO_PLACE_LOCATION; p.placedQty = n;
+        try { localStorage.setItem('wh_last_new_product', JSON.stringify(p)); } catch(e) {}
+        el.r2wWrap.hidden = true;
+        renderR2wDone();
+        playBeep();
+        recordLocalEvent({ productCode: p.code, productName: resp.productName || p.name, action: 'add', quantity: n,
+          location: AUTO_PLACE_LOCATION, scannedBy: scannerName || 'Unknown', timestamp: Date.now() });
+        setScanStatus('Added ' + n + ' ' + (resp.productName || p.code) + ' to ' + L(AUTO_PLACE_LOCATION) + ' — now ' + resp.newQuantity + ' there.', 'ok');
+      } else {
+        playErrorBeep();
+        toast((resp && resp.message) || 'Could not save to ' + L(AUTO_PLACE_LOCATION) + ' — try again.');
+      }
+    });
   });
 
   // ---------- submitting an add/remove event ----------

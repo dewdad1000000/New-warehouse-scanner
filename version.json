@@ -1,5 +1,5 @@
 {
-  "version": 18,
-  "released": "2026-12-16",
-  "notes": "Where Listed: Add New Product asks which accounts an item is posted on (GE Aaron's eBay, AE April's eBay, AF April's Facebook, AV April's Vinted) before a code or label can be made. Codes print small on the label, show and edit on the product card, and are searchable. Sales record which account sold the item."
+  "version": 19,
+  "released": "2026-12-18",
+  "notes": "Printing a new product's label now asks how many and saves them to shelf L R2W, so you don't have to scan R2W and the product. Reprints never change inventory."
 }
