@@ -1,0 +1,5 @@
+{
+  "version": 20,
+  "released": "2026-12-29",
+  "notes": "Adds an access code to keep strangers out of the inventory. Nothing changes until the admin turns the lock on; then each phone types the code once in Settings."
+}
