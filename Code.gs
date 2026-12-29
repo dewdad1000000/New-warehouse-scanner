@@ -422,6 +422,11 @@ function applyRestockFormatting_(products) {
  */
 function doGet(e) {
   const action = e && e.parameter && e.parameter.action;
+  // v20: once the lock is on, every action needs the access code.
+  if (action) {
+    const access = checkAccess_(e.parameter.key);
+    if (!access.ok) return jsonOutput_(access);
+  }
   if (action === 'recent') {
     return jsonOutput_({ ok: true, recent: getRecentHistory_(e) });
   }
@@ -605,6 +610,8 @@ function doPost(e) {
 
   try {
     const body = JSON.parse(e.postData.contents);
+    const access = checkAccess_(body.key);
+    if (!access.ok) return jsonOutput_(access);
     const op = String(body.op || 'scanEvent').trim();
     if (op === 'addProduct') {
       return handleAddProduct_(body);
@@ -1798,6 +1805,74 @@ function handleSetProductInfo_(body) {
   range.setValues([vals]);
   return jsonOutput_({ ok: true, message: 'Saved prices for ' + (product.name || productCode) + '.',
     cost: moneyOut_(vals[0]), askingPrice: moneyOut_(vals[1]), lot: String(vals[2] || ''), listedOn: String(vals[3] || '') });
+}
+
+// ============================================================
+// ACCESS CODE (v20, 2026-12-29)
+// ============================================================
+// The web app address is public (the app's code is on a public GitHub
+// repository), so without this anyone who finds it could read products and
+// the sender address and add scans. With the lock on, every request must
+// carry the access code. The code lives ONLY in Script Properties and in
+// each phone's own storage: never in the code, never in the Sheet.
+//
+// The lock is OFF until you run turnOnAccessLock() by hand, so deploying
+// this version changes nothing by itself.
+//   turnOnAccessLock()   makes a new code, saves it, emails it to you.
+//                        Run it again to change the code (every phone
+//                        then needs the new one).
+//   emailAccessCode()    emails you the current code again.
+//   turnOffAccessLock()  removes the lock (the app works without a code).
+const ACCESS_KEY_PROP = 'ACCESS_KEY';
+const ACCESS_KEY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
+
+/** { ok:true } if the lock is off or `key` matches, else an error object. */
+function checkAccess_(key) {
+  const saved = PropertiesService.getScriptProperties().getProperty(ACCESS_KEY_PROP);
+  if (!saved) return { ok: true };
+  const given = String(key || '').trim().toUpperCase();
+  if (!given) return { ok: false, error: 'key_required', message: 'This phone needs the access code. Type it in Settings.' };
+  if (given !== saved) return { ok: false, error: 'bad_key', message: 'That access code is not right. Check it in Settings.' };
+  return { ok: true };
+}
+
+/** Run by hand: turns the lock on (or changes the code) and emails the code to you. */
+function turnOnAccessLock() {
+  let code = '';
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid());
+  for (let i = 0; i < 10; i++) {
+    code += ACCESS_KEY_ALPHABET.charAt((bytes[i] & 0xff) % ACCESS_KEY_ALPHABET.length);
+  }
+  PropertiesService.getScriptProperties().setProperty(ACCESS_KEY_PROP, code);
+  Logger.log('The lock is ON. ' + (emailAccessCode_(code) ? 'The access code was emailed to you.' : 'Could not send the email: run emailAccessCode to try again.'));
+}
+
+/** Run by hand: emails you the current access code. */
+function emailAccessCode() {
+  const code = PropertiesService.getScriptProperties().getProperty(ACCESS_KEY_PROP);
+  if (!code) { Logger.log('The lock is off. Run turnOnAccessLock to turn it on.'); return; }
+  Logger.log(emailAccessCode_(code) ? 'Emailed the access code to ' + Session.getEffectiveUser().getEmail() : 'Could not send the email.');
+}
+
+/** Run by hand: removes the lock. */
+function turnOffAccessLock() {
+  PropertiesService.getScriptProperties().deleteProperty(ACCESS_KEY_PROP);
+  Logger.log('The lock is OFF. The app works without an access code.');
+}
+
+function emailAccessCode_(code) {
+  try {
+    const to = Session.getEffectiveUser().getEmail();
+    if (!to) return false;
+    MailApp.sendEmail(to, 'Optimus access code',
+      'The Optimus access code is: ' + code + '\n\n' +
+      'Set on: ' + new Date() + '\n\n' +
+      'Each phone types it once: open Optimus, Settings, Access code. Share it only with the team, in person or by text, and never put it in a document.\n\n' +
+      'To change it, open the Apps Script editor, choose "turnOnAccessLock" in the function list and click Run. Every phone then needs the new code.');
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 function jsonOutput_(obj) {

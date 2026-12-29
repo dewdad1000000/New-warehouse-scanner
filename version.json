@@ -1,5 +1,5 @@
 {
-  "version": 19,
-  "released": "2026-12-18",
-  "notes": "Printing a new product's label now asks how many and saves them to shelf L R2W, so you don't have to scan R2W and the product. Reprints never change inventory."
+  "version": 20,
+  "released": "2026-12-29",
+  "notes": "Adds an access code to keep strangers out of the inventory. Nothing changes until the admin turns the lock on; then each phone types the code once in Settings."
 }
