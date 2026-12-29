@@ -465,6 +465,12 @@
       <p class="muted small">Make a 4×6 shipping label any time, and edit your From address. A label is also offered automatically after every Sold scan.</p>
       <button id="openShipBtn" class="secondary-btn full" type="button">📦 Make a Shipping Label</button>
 
+      <p class="field-label">Access code</p>
+      <p class="muted small">Keeps strangers out of the inventory. Type it once on each phone. Ask the admin for it.</p>
+      <div class="status-row" id="accessKeyStatus"></div>
+      <input id="accessKeyInput" type="text" maxlength="24" placeholder="Access code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <button id="accessKeySaveBtn" class="secondary-btn full" type="button" style="margin-top:8px;">Save access code</button>
+
       <p class="field-label">Undo &amp; Fix PIN</p>
       <p class="muted small">A 4-digit PIN for undoing someone else's scan and for "Fix quantity." People can always undo their own scan until the next location scan without it.</p>
       <div class="status-row" id="pinStatusRow">Checking…</div>
@@ -858,7 +864,7 @@
   // Bump this, and the matching number in version.json, every time a new
   // zip goes out (2026-11-24). The two are compared to power the version
   // display and the update checker below — see that section for details.
-  var APP_VERSION = 19;
+  var APP_VERSION = 20;
   var db = null;
   var scannerName = localStorage.getItem('wh_scanner_name') || '';
   var activeLocation = localStorage.getItem('wh_active_location') || '';
@@ -933,6 +939,7 @@
    'actOverlay','actEyebrow','actTitle','actCloseBtn','actDetail','actUndoBtn','actConfirmWrap','actConfirmText','actConfirmBtn','actUndoNote','actPrintBtn','actCancelBtn',
    'actPin','cardWhere','cardFixBtn','cardFixWrap','cardFixLoc','cardFixQty','cardFixPin','cardFixSave','cardHistory','cardHistoryNote',
    'lookupBtn','pinNew','pinSaveBtn','pinStatusRow','pinSetWrap',
+   'accessKeyStatus','accessKeyInput','accessKeySaveBtn',
    'searchInput','searchBtn','searchMeta','searchResults',
    'cardSoldBtn','cardSoldWrap','cardSoldLoc','cardSoldMinus','cardSoldQty','cardSoldPlus','cardSoldHint','cardSoldSave','cardSoldCancel',
    'productCostInput','productAskInput','productLotInput','qtySaleWrap','qtySalePrice','qtyPlatform','cardSoldPrice','cardSoldPlatform',
@@ -1030,6 +1037,70 @@
   // use the ordinary toast().
   // SPEED (v9): how long the last save to the Sheet took, shown on the next
   // success message ("saved in 1.4s") so slowdowns are easy to spot.
+  // ACCESS CODE (v20): the Google Sheet backend can be locked with an access
+  // code. The code is NOT in this file (this repository is public). Each
+  // phone types it once in Settings and keeps it in its own storage; it is
+  // sent with every request. Until the admin turns the lock on in Apps
+  // Script, the backend ignores it and everything works as before.
+  var accessKey = '';
+  try { accessKey = localStorage.getItem('wh_access_key') || ''; } catch(e) {}
+  var askedForKeyAt = 0;
+  function needAccessKey(){
+    if (Date.now() - askedForKeyAt < 8000) return;
+    askedForKeyAt = Date.now();
+    toast('This phone needs the access code. Type it in Settings.');
+    openSettings();
+    showAccessState('warn', accessKey ? 'That access code was not accepted. Ask the admin for the current one.' : 'This phone needs the access code. Ask the admin for it.');
+    try { el.accessKeyInput.focus(); } catch(e) {}
+  }
+  function sheetFetch(url, opts){
+    if (accessKey) {
+      if (opts && opts.method === 'POST' && typeof opts.body === 'string') {
+        try {
+          var b = JSON.parse(opts.body);
+          b.key = accessKey;
+          opts = Object.assign({}, opts, { body: JSON.stringify(b) });
+        } catch(e) {}
+      } else {
+        url += (url.indexOf('?') === -1 ? '?' : '&') + 'key=' + encodeURIComponent(accessKey);
+      }
+    }
+    return fetch(url, opts).then(function(res){
+      try {
+        res.clone().json().then(function(d){
+          if (d && (d.error === 'key_required' || d.error === 'bad_key')) needAccessKey();
+        }).catch(function(){});
+      } catch(e) {}
+      return res;
+    });
+  }
+  function showAccessState(kind, msg){
+    el.accessKeyStatus.className = 'status-row' + (kind ? ' ' + kind : '');
+    el.accessKeyStatus.textContent = msg;
+  }
+  function renderAccessState(){
+    el.accessKeyInput.value = '';
+    showAccessState(accessKey ? 'good' : '', accessKey
+      ? '✓ An access code is saved on this phone.'
+      : 'No access code saved on this phone. You only need one if the app asks for it.');
+  }
+  function saveAccessKey(){
+    var v = el.accessKeyInput.value.trim().toUpperCase();
+    if (!v) { showAccessState('warn', 'Type the access code first.'); return; }
+    accessKey = v;
+    try { localStorage.setItem('wh_access_key', v); } catch(e) {}
+    askedForKeyAt = 0;
+    showAccessState('', 'Checking…');
+    var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
+    fetch(config.webAppUrl + sep + 'action=pinStatus&key=' + encodeURIComponent(v))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (d && d.ok) { el.accessKeyInput.value = ''; showAccessState('good', '✓ Access code accepted and saved on this phone.'); refreshPinState(); }
+        else showAccessState('warn', 'That access code was not accepted. Check it and try again.');
+      })
+      .catch(function(){ showAccessState('warn', 'Saved, but could not check it right now. Check your connection.'); });
+  }
+
   var lastSaveMs = null;
   // Number of saves currently in flight — the activity refresh skips a beat
   // while this is above 0 so it never competes with a real scan.
@@ -1040,7 +1111,7 @@
     }
     var t0 = Date.now();
     savesInFlight++;
-    return fetch(config.webAppUrl, {
+    return sheetFetch(config.webAppUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload)
@@ -1185,8 +1256,10 @@
     renderRoster();
     renderConnectionStatus();
     refreshPinState();
+    renderAccessState();
     el.settingsOverlay.hidden = false;
   }
+  el.accessKeySaveBtn.addEventListener('click', saveAccessKey);
   el.settingsBtn.addEventListener('click', openSettings);
   el.closeSettingsBtn.addEventListener('click', function(){ el.settingsOverlay.hidden = true; });
   el.settingsOverlay.addEventListener('click', function(e){ if (e.target === el.settingsOverlay) el.settingsOverlay.hidden = true; });
@@ -1315,7 +1388,7 @@
 
   function loadRecentProducts(){
     if (!config.webAppUrl) { renderRecentProducts([]); return; }
-    fetch(config.webAppUrl + '?action=recentProducts&limit=5')
+    sheetFetch(config.webAppUrl + '?action=recentProducts&limit=5')
       .then(function(res){ return res.json(); })
       .then(function(data){ renderRecentProducts(data && data.products); })
       .catch(function(){ renderRecentProducts([]); });
@@ -1379,7 +1452,7 @@
     try { localStorage.setItem('wh_last_lot', pLot); } catch(e) {}
     el.productGenerateBtn.disabled = true;
     el.productGenerateBtn.textContent = 'Generating…';
-    fetch(config.webAppUrl, {
+    sheetFetch(config.webAppUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ op: 'addProduct', name: name, cost: pCost, askingPrice: pAsk, lot: pLot, listedOn: pListed, scannedBy: scannerName || 'Unknown', timestamp: Date.now() })
@@ -1839,7 +1912,7 @@
     if (!config.webAppUrl) {
       return Promise.resolve({ ok: false, error: 'not_connected', message: 'No Google Sheet connected yet — add the connection in Settings.' });
     }
-    return fetch(config.webAppUrl, {
+    return sheetFetch(config.webAppUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload)
@@ -1861,7 +1934,7 @@
     }
     var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
     var url = config.webAppUrl + sep + 'action=productLocations&code=' + encodeURIComponent(productCode);
-    return fetch(url).then(function(res){ return res.json(); })
+    return sheetFetch(url).then(function(res){ return res.json(); })
       .then(function(data){ return data || { ok: false, error: 'bad_response', message: 'Unexpected response from your Google Sheet.' }; })
       .catch(function(){ return { ok: false, error: 'network', message: 'Could not reach your Google Sheet — check your connection and try again.' }; });
   }
@@ -1958,7 +2031,7 @@
     // SPEED (v9): don't refresh while the app is in the background, or while
     // this phone is in the middle of saving a scan.
     if (document.hidden || savesInFlight > 0) return;
-    fetch(config.webAppUrl + '?action=recent&limit=25')
+    sheetFetch(config.webAppUrl + '?action=recent&limit=25')
       .then(function(res){ return res.json(); })
       .then(function(data){
         lastServerRows = (data && data.recent) ? data.recent.map(function(r){
@@ -2413,7 +2486,7 @@
       playBeep();
       renderLocation();
       if (config.webAppUrl) {
-        fetch(config.webAppUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        sheetFetch(config.webAppUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ op: 'locationScan', location: activeLocation, scannedBy: scannerName || 'Unknown', timestamp: Date.now() }) }).catch(function(){});
       }
       setScanStatus('Location set to ' + L(activeLocation) + '. Scan products — new ones get added here, ones from other shelves get moved here.', 'ok');
@@ -2747,7 +2820,7 @@
   function loadSenderFromSheet(){
     if (!config.webAppUrl) return;
     var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
-    fetch(config.webAppUrl + sep + 'action=senderInfo')
+    sheetFetch(config.webAppUrl + sep + 'action=senderInfo')
       .then(function(r){ return r.json(); })
       .then(function(d){
         if (d && d.ok && d.sender && d.sender.name) {
@@ -2760,7 +2833,7 @@
 
   function postJson(payload){
     if (!config.webAppUrl) return Promise.resolve({ ok: false, message: 'No Google Sheet connected yet.' });
-    return fetch(config.webAppUrl, {
+    return sheetFetch(config.webAppUrl, {
       method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload)
     }).then(function(r){ return r.json(); })
       .catch(function(){ return { ok: false, message: 'Could not reach your Google Sheet — check your connection.' }; });
@@ -3010,7 +3083,7 @@
     el.pinSetWrap.hidden = true;
     if (!config.webAppUrl) return;
     var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
-    fetch(config.webAppUrl + sep + 'action=pinStatus').then(function(r){ return r.json(); })
+    sheetFetch(config.webAppUrl + sep + 'action=pinStatus').then(function(r){ return r.json(); })
       .then(function(d){ if (d && d.ok) showPinState(!!d.pinSet); else el.pinStatusRow.textContent = 'Could not check the PIN right now.'; })
       .catch(function(){ el.pinStatusRow.textContent = 'Could not check the PIN right now.'; });
   }
@@ -3115,7 +3188,7 @@
     el.cardSoldBtn.hidden = true;
     if (!config.webAppUrl) return;
     var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
-    fetch(config.webAppUrl + sep + 'action=productInfo&code=' + encodeURIComponent(code))
+    sheetFetch(config.webAppUrl + sep + 'action=productInfo&code=' + encodeURIComponent(code))
       .then(function(r){ return r.json(); })
       .then(function(d){
         if (!actEvt || actEvt.productCode !== code) return; // card was closed / changed
@@ -3284,7 +3357,7 @@
     var seq = ++searchSeq;
     el.searchMeta.textContent = 'Searching…';
     var sep = config.webAppUrl.indexOf('?') === -1 ? '?' : '&';
-    fetch(config.webAppUrl + sep + 'action=searchProducts&q=' + encodeURIComponent(q))
+    sheetFetch(config.webAppUrl + sep + 'action=searchProducts&q=' + encodeURIComponent(q))
       .then(function(r){ return r.json(); })
       .then(function(d){
         if (seq !== searchSeq) return; // a newer search already started

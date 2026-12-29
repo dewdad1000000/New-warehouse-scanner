@@ -15,7 +15,8 @@ Barcode/location scanner for Canvasback's warehouse inventory. Owner: Steve (Git
 
 ## Data
 - Scans are sent to a **Google Apps Script web app** (`config.webAppUrl`, saved in the browser as `wh_config_url`), which writes to a Google Sheet. Actions used: `?action=recent`, `?action=recentProducts`, and POSTs for new scans.
-- Per-device settings live in localStorage: `wh_config_url`, `wh_config_roster`, `wh_scanner_name`, `wh_active_location`, `wh_camera_id`.
+- Per-device settings live in localStorage: `wh_config_url`, `wh_config_roster`, `wh_scanner_name`, `wh_active_location`, `wh_camera_id`, `wh_access_key`.
+- Access code (v20): once Steve runs `turnOnAccessLock` in Apps Script, every request must carry the code (`key`). Send every request to the web app through `sheetFetch`, which adds it. The code is never written in this repository.
 - The Apps Script code itself is not in this repo; changes to it are made in Google Apps Script by Steve. If an app change needs a script change, say exactly what to change there.
 
 ## Testing before you push
